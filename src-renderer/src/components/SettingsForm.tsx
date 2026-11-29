@@ -351,7 +351,7 @@ export function SettingsForm({
     const raw: unknown = value.desktopTask?.idleMinutes;
     const n = Number(raw);
     if (raw === undefined || raw === null || raw === "" || !Number.isFinite(n)) return 5;
-    return Math.min(60, Math.max(1, Math.floor(n)));
+    return Math.min(480, Math.max(1, Math.floor(n)));
   })();
   // 2026-11-22：旧配置可能缺 missAutoRun 段，显式 false 才关，未定义一律回落默认「关闭」
   const desktopMissAutoRun = value.desktopTask?.missAutoRun === true;
@@ -420,18 +420,18 @@ export function SettingsForm({
               <NumberField
                 label="空闲多少分钟后触发"
                 suffix="分钟"
-                hint="键盘鼠标无操作达到这个时长才触发，避免打断您工作。默认 5，范围 1~60"
+                hint="键盘鼠标无操作达到这个时长才触发，避免打断您工作。默认 5，范围 1 分钟~8 小时（480 分钟）"
                 suffixHint={`当前：离开电脑 ${desktopIdleMinutes} 分钟后触发`}
                 value={desktopIdleMinutes}
                 min={1}
-                max={60}
+                max={480}
                 onChange={(v) =>
                   onChange({
                     desktopTask: {
                       idleMinutes: (() => {
                         const n = Number(v);
                         if (!Number.isFinite(n)) return 5;
-                        return Math.min(60, Math.max(1, Math.floor(n)));
+                        return Math.min(480, Math.max(1, Math.floor(n)));
                       })(),
                     },
                   } as DeepPartial<AppConfig>)

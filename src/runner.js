@@ -473,6 +473,24 @@ async function runOnce(ctxRaw, opts = {}) {
   }
   cancel.throwIfAborted();
 
+  // 每个任务完成后增量保存今日合计，避免在搜索长等待中被中断时数据全丢。
+  // ⚠️ 必须定义在 App 签到之前：签到是任务链第一步，结束后立刻调用本函数；
+  // 用 const 定义在后面会命中 TDZ（Cannot access 'persistSummary' before initialization），
+  // 2026-11-29 19:59 真机日志已实证。
+  const persistSummary = (extra) => {
+    const g = state.get();
+    const sp = Number.isFinite(g.signPoint) ? g.signPoint : 0;
+    const rp = Number.isFinite(g.readPoint) ? g.readPoint : 0;
+    const dp = Number.isFinite(g.dailyPoint) ? g.dailyPoint : 0;
+    const pp = Number.isFinite(g.promosPoint) ? g.promosPoint : 0;
+    const srp = Number.isFinite(g.searchPoint) ? g.searchPoint : 0;
+    // 服务器权威值可用时不要用本地累加覆盖（promosPoint/dailyPoint 是累计值，会虚高）
+    const server = Number.isFinite(g.todayPointsServer) ? g.todayPointsServer : 0;
+    g.todayPoints = server > 0 ? server : Math.max(0, sp) + rp + dp + pp + srp;
+    if (extra) Object.assign(g, extra);
+    state.save();
+  };
+
   // 4. 顺序执行任务（签入/阅读依赖 access token，无 token 则跳过并提示授权）
   /**
    * 每天首次运行：检查一次「可领取」是否达到阈值（2026-11-04 用户定的默认规则）。
@@ -501,21 +519,6 @@ async function runOnce(ctxRaw, opts = {}) {
     }
     cancel.throwIfAborted();
   }
-
-  // 每个任务完成后增量保存今日合计，避免在搜索长等待中被中断时数据全丢
-  const persistSummary = (extra) => {
-    const g = state.get();
-    const sp = Number.isFinite(g.signPoint) ? g.signPoint : 0;
-    const rp = Number.isFinite(g.readPoint) ? g.readPoint : 0;
-    const dp = Number.isFinite(g.dailyPoint) ? g.dailyPoint : 0;
-    const pp = Number.isFinite(g.promosPoint) ? g.promosPoint : 0;
-    const srp = Number.isFinite(g.searchPoint) ? g.searchPoint : 0;
-    // 服务器权威值可用时不要用本地累加覆盖（promosPoint/dailyPoint 是累计值，会虚高）
-    const server = Number.isFinite(g.todayPointsServer) ? g.todayPointsServer : 0;
-    g.todayPoints = server > 0 ? server : Math.max(0, sp) + rp + dp + pp + srp;
-    if (extra) Object.assign(g, extra);
-    state.save();
-  };
 
   // Cookie 同步后尝试拉取一次总积分与今日合计（即使后续任务被中断也能显示余额）
   try {

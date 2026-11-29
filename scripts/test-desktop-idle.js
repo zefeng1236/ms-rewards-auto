@@ -39,6 +39,20 @@ async function main() {
     assert.equal(w.tick().reason, "episode-handled");
   });
 
+  await test("①b auto：480 分钟（8 小时）阈值不被截成 60，达标才触发", async () => {
+    let idle = 479;
+    const w = createDesktopIdleWatcher({
+      readIdle: () => idle,
+      getConfig: () => ({ ...AUTO, idleMinutes: runtime.normalizeIdleMinutes(480) }),
+      isBusy: () => false,
+    });
+    assert.equal(w.tick().action, "none");
+    idle = 480;
+    const result = w.tick();
+    assert.equal(result.action, "run");
+    assert.equal(result.threshold, 480);
+  });
+
   await test("② auto：用户恢复操作复位，再次空闲算新 episode", async () => {
     let idle = 6;
     const w = createDesktopIdleWatcher({ readIdle: () => idle, getConfig: () => AUTO, isBusy: () => false });

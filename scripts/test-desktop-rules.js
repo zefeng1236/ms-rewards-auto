@@ -249,10 +249,12 @@ async function main() {
     assert.equal(circuit.isFailure({ status: "skip", deferred: true, reason: "用户正在使用电脑" }), false);
   });
 
-  await test("⑳ normalizeIdleMinutes 收口 1~60，非法回落 5", async () => {
+  await test("⑳ normalizeIdleMinutes 收口 1~480（1 分钟~8 小时），非法回落 5", async () => {
     assert.equal(runtime.normalizeIdleMinutes(5), 5);
     assert.equal(runtime.normalizeIdleMinutes(0), 1);
-    assert.equal(runtime.normalizeIdleMinutes(999), 60);
+    assert.equal(runtime.normalizeIdleMinutes(60), 60);
+    assert.equal(runtime.normalizeIdleMinutes(480), 480);
+    assert.equal(runtime.normalizeIdleMinutes(999), 480);
     assert.equal(runtime.normalizeIdleMinutes("abc"), 5);
     assert.equal(runtime.normalizeIdleMinutes(undefined), 5);
     assert.equal(runtime.normalizeIdleMinutes(7.9), 7);

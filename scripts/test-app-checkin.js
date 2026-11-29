@@ -78,6 +78,65 @@ function loadTasks(sc) {
   }
 }
 
+function loadRunner(sc, opts = {}) {
+  const orig = Module._load;
+  const abortAt = Number(opts.abortAt) || 5;
+  const abort = new Error("TEST_ABORT_AFTER_CHECKIN");
+  const tasksModule = opts.tasksModule || {
+    taskAppCheckIn: async () => { sc.appCheckInCalls++; return { status: "skip", gained: 0, doneToday: true }; },
+  };
+  const stubs = {
+    "./account": {},
+    "./auth": { ensureAccessToken: async () => "token-1" },
+    "./browser": { syncCookies: async () => ({ loggedIn: true }) },
+    "./logger": {
+      setTag: () => {}, info: (m) => sc.logs.push(String(m)), warn: (m) => sc.logs.push(String(m)),
+      error: (m) => sc.logs.push(String(m)), success: (m) => sc.logs.push(String(m)),
+    },
+    "./notify": { sendText: async () => {} },
+    "./rewards": {
+      mainlandCheck: async () => ({ ok: true }),
+      getRewardsInfo: async () => ({ ok: true, risk: null }),
+    },
+    "./risk-signals": { shouldPauseAccount: () => ({ pause: false }) },
+    "./rewards-activities": {
+      runActivities: async () => ({ ok: true, dryRun: true, pending: [], punchCardCount: 0, streakProtection: { on: false } }),
+      summarizePending: () => "",
+    },
+    "./desktop-circuit": {},
+    "./desktop-runtime": {},
+    "./tasks": tasksModule,
+    "./plugins": {},
+    "./plugin-rules": {},
+    "./cancel": {
+      throwIfAborted: () => { sc.cancelCalls++; if (sc.cancelCalls === abortAt) throw abort; },
+      sleep: async () => {},
+    },
+    "./goals": {},
+    "./history": { STATUS: {} },
+  };
+  Module._load = function (request, parent, isMain) {
+    if (Object.prototype.hasOwnProperty.call(stubs, request)) return stubs[request];
+    return orig.apply(this, arguments);
+  };
+  try {
+    const p = require.resolve(path.join(ROOT, "src", "runner.js"));
+    delete require.cache[p];
+    if (opts.sourceTransform) {
+      const src = fs.readFileSync(p, "utf8");
+      const transformed = opts.sourceTransform(src);
+      const m = new Module(p, module);
+      m.filename = p;
+      m.paths = Module._nodeModulePaths(path.dirname(p));
+      m._compile(transformed, p);
+      return { runner: m.exports, abort };
+    }
+    return { runner: require(p), abort };
+  } finally {
+    Module._load = orig;
+  }
+}
+
 function scenario(overrides = {}) {
   const sc = Object.assign({
     calls: [], logs: [], pushes: [], saves: 0,
@@ -96,6 +155,23 @@ function ctxWith(sc, overrides = {}) {
     state: {
       get: () => store, save: () => { sc.saves++; },
       getDateNum: () => 20261129, isTaskDoneToday: () => false, setTaskDone: () => {},
+    },
+  };
+}
+
+function runnerCtx(sc, overrides = {}) {
+  const store = Object.assign({
+    streakDays: 0, appCheckInProgress: 0, appCheckInPoint: 0, lastAppCheckInDate: 0,
+    signPoint: 0, readPoint: 0, dailyPoint: 0, promosPoint: 0, searchPoint: 0, todayPointsServer: 0,
+  }, overrides.state);
+  sc.store = store;
+  return {
+    id: "acc-tdz", name: "TDZ测试账号",
+    config: { get: () => ({ tasks: Object.assign({ appCheckIn: true, sign: false, read: false, claim: false, daily: false, desktopApp: false }, overrides.tasks) }) },
+    state: {
+      get: () => store, save: () => { sc.saves++; },
+      resetIfNewDay: () => false, getDateNum: () => 20261129,
+      isTaskDoneToday: () => false, setTaskDone: () => {},
     },
   };
 }
@@ -181,9 +257,11 @@ async function main() {
     // 2026-11-29 用户定：手机签到是任务链第一步
     const iCi = runner.indexOf("tasks.taskAppCheckIn(ctx, token)");
     assert.ok(iCi >= 0);
-    assert.ok(iCi < runner.indexOf('tasks.taskClaimByThreshold(ctx, { trigger: "start" })'), "签到应在阈值补领之前");
+    assert.ok(iCi < runner.indexOf("tasks.taskClaimByThreshold(ctx, { trigger: \"start\" })"), "签到应在阈值补领之前");
     assert.ok(iCi < runner.indexOf("tasks.taskSign(ctx, token)"), "签到应在 PC 签入之前");
     assert.ok(iCi < runner.indexOf("tasks.taskRead(ctx, token)"), "签到应在阅读之前");
+    // 签到后立刻 persistSummary()，其 const 定义必须已初始化（防 TDZ 中断整轮）
+    assert.ok(runner.indexOf("const persistSummary =") < iCi, "persistSummary 必须定义在签到调用之前");
   });
 
   await test("⑧ 本地账本今日已提交：一个请求都不发（签到卡判据失效时的主判据）", async () => {
@@ -206,6 +284,60 @@ async function main() {
     assert.equal(sc.gets, 2, "签到前一次 + 成功后重读一次");
   });
 
+  await test("⑩ runner 真实路径：签到后 persistSummary 不再 TDZ，能走到取消检查", async () => {
+    const sc = { logs: [], saves: 0, cancelCalls: 0, appCheckInCalls: 0 };
+    const { runner, abort } = loadRunner(sc);
+    const store = { signPoint: 0, readPoint: 0, dailyPoint: 0, promosPoint: 0, searchPoint: 0, todayPointsServer: 0 };
+    const ctx = {
+      id: "acc-tdz", name: "TDZ测试账号",
+      config: { get: () => ({ tasks: { appCheckIn: true, sign: false, read: false, claim: false, daily: false, desktopApp: false } }) },
+      state: {
+        get: () => store, save: () => { sc.saves++; },
+        resetIfNewDay: () => false, getDateNum: () => 20261129,
+      },
+    };
+    let caught = null;
+    try { await runner.runOnce(ctx, {}); } catch (e) { caught = e; }
+    assert.equal(caught, abort, "应被第 5 次取消检查主动中止，而不是 TDZ/其他错误");
+    assert.equal(sc.appCheckInCalls, 1, "签到必须实际走到");
+    assert.equal(sc.cancelCalls, 5, "走到签到后的取消检查");
+    assert.ok(sc.saves >= 2, "初始保存 + 签到后 persistSummary 保存");
+    assert.equal(store.todayPoints, 0, "persistSummary 已执行");
+  });
+
+  await test("⑪ 运行时反例：persistSummary 定义搬回签到后，真实 runOnce 必须抛 TDZ", async () => {
+    const sc = { logs: [], saves: 0, cancelCalls: 0, appCheckInCalls: 0 };
+    const sourceTransform = (src) => {
+      const s = src.replace(/\r\n/g, "\n");
+      const block = s.match(/  const persistSummary = \(extra\) => \{[\s\S]*?\n  \};/)?.[0];
+      assert.ok(block, "必须能摘出 persistSummary 定义块");
+      return s.replace(block + "\n\n", "").replace(
+        "  persistSummary();\n  cancel.throwIfAborted();",
+        "  persistSummary();\n  cancel.throwIfAborted();\n\n" + block
+      );
+    };
+    const { runner } = loadRunner(sc, { sourceTransform });
+    let caught = null;
+    try { await runner.runOnce(runnerCtx(sc), {}); } catch (e) { caught = e; }
+    assert.ok(caught instanceof ReferenceError, "旧顺序必须抛 ReferenceError");
+    assert.match(caught.message, /Cannot access 'persistSummary' before initialization/);
+    assert.equal(sc.cancelCalls, 4, "TDZ 发生在签到后的第 5 次取消检查之前");
+  });
+
+  await test("⑫ 完整链：真实 taskAppCheckIn + runOnce，签到后继续到 PC 签入", async () => {
+    const sc = scenario({ calls: [], logs: [], pushes: [], saves: 0, cancelCalls: 0, signCalls: 0 });
+    const tasks = loadTasks(sc);
+    const signAbort = new Error("TEST_ABORT_AFTER_SIGN");
+    tasks.taskSign = async () => { sc.signCalls++; throw signAbort; };
+    const { runner } = loadRunner(sc, { tasksModule: tasks, abortAt: 6 });
+    let caught = null;
+    try { await runner.runOnce(runnerCtx(sc), {}); } catch (e) { caught = e; }
+    assert.equal(caught, signAbort, "应走到 PC 签入才被测试主动中止");
+    assert.equal(sc.signCalls, 1, "签到后任务链必须继续");
+    assert.equal(sc.calls.filter((c) => c.method === "POST").length, 1, "真实 App 签到恰好提交一次");
+    assert.ok(sc.saves >= 2, "签到后 persistSummary 已保存");
+  });
+
   await test("⑦ 反例：type 改回 101 / 去掉账本早退与重读 / 摘掉 runner 接线 → 守卫变红", async () => {
     const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
     const gTasks = (s) => /type: 103,/.test(s) && /channel: "SAIOS",/.test(s) &&
@@ -213,19 +345,33 @@ async function main() {
       /lastAppCheckInDate \|\| 0\) === Number\(state\.getDateNum\(\)\)/.test(s) &&
       /const fresh = await rewards\.getCheckInPro\(ctx, token\);/.test(s);
     const gRunner = (s) => /tasks\.taskAppCheckIn\(ctx, token\)/.test(s);
+    const gRunnerOrder = (s) => s.indexOf("const persistSummary =") >= 0 &&
+      s.indexOf("const persistSummary =") < s.indexOf("tasks.taskAppCheckIn(ctx, token)");
     const t = read("src/tasks.js");
     const r = read("src/runner.js");
     assert.equal(gTasks(t), true);
     assert.equal(gRunner(r), true);
+    assert.equal(gRunnerOrder(r), true);
     const oldT = t
       .replace("type: 103,", "type: 101,")
       .replace(/if \(pro\.ok && pro\.checkedInToday\) \{/, "if (false) {")
       .replace("const fresh = await rewards.getCheckInPro(ctx, token);", "const fresh = { ok: false };");
     const oldR = r.replace("await tasks.taskAppCheckIn(ctx, token)", "await Promise.resolve({ status: \"skip\" })");
+    // 复刻 19:59 真机故障：把 persistSummary 的 const 定义搬回签到调用之后
+    // 源码是 CRLF，先归一化 LF 再摘块/插回，避免注入串因行尾不同而静默不命中。
+    const rLf = r.replace(/\r\n/g, "\n");
+    const persistBlock = rLf.match(/  const persistSummary = \(extra\) => \{[\s\S]*?\n  \};/)?.[0];
+    assert.ok(persistBlock, "必须能摘出 persistSummary 定义块");
+    const oldOrder = rLf.replace(persistBlock + "\n\n", "").replace(
+      "  persistSummary();\n  cancel.throwIfAborted();",
+      "  persistSummary();\n  cancel.throwIfAborted();\n\n" + persistBlock
+    );
     assert.notEqual(oldT, t);
     assert.notEqual(oldR, r);
+    assert.notEqual(oldOrder, rLf);
     assert.equal(gTasks(oldT), false);
     assert.equal(gRunner(oldR), false);
+    assert.equal(gRunnerOrder(oldOrder), false);
   });
 
   console.log(lines.join("\n"));

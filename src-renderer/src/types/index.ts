@@ -131,7 +131,7 @@ export interface AppConfig {
   desktopTask: {
     /** notify（默认）= 空闲发通知、点通知授权跑；auto = 空闲自动跑；manual = 仅限手动 */
     mode: "notify" | "auto" | "manual";
-    /** 键鼠空闲多少分钟后触发（1~60），默认 5；manual 模式不看此项 */
+    /** 键鼠空闲多少分钟后触发（1~480，即 1 分钟~8 小时），默认 5；manual 模式不看此项 */
     idleMinutes: number;
     /**
      * 「1小时内多次未响应弹窗自动运行」（2026-11-22，默认关闭，仅 notify 模式有意义）。

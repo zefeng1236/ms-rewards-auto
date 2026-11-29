@@ -158,11 +158,11 @@ function shouldDeferForIdle(idleMinutes, gateMinutes) {
   return Number(idleMinutes) < Number(gateMinutes);
 }
 
-/** 把 desktopTask.idleMinutes 收口成 1~60 的整数；非法回落默认 5（用户要的阈值）。 */
+/** 把 desktopTask.idleMinutes 收口成 1~480（1 分钟~8 小时）的整数；非法回落默认 5。 */
 function normalizeIdleMinutes(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 5;
-  return Math.min(60, Math.max(1, Math.floor(n)));
+  return Math.min(480, Math.max(1, Math.floor(n)));
 }
 
 /**

@@ -471,6 +471,12 @@ checkTrue(
     "2026-11-29 用户定手机签到排第一步；区域/token/登录/风控四道硬前置仍保留在其前"
   );
   checkTrue(
+    "App 签到前置 persistSummary 已初始化（防 TDZ）",
+    ciRunner.indexOf("const persistSummary =") >= 0 &&
+      ciRunner.indexOf("const persistSummary =") < ciRunner.indexOf("tasks.taskAppCheckIn(ctx, token)"),
+    "签到提到第一步后立刻调用 persistSummary；若 const 定义仍在后面会抛 Cannot access 'persistSummary' before initialization 并中断整轮（2026-11-29 19:59 真机实证）"
+  );
+  checkTrue(
     "App 签到开关四处对齐 + 独立离线回归入口",
     /appCheckIn: true/.test(fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8")) &&
       /appCheckIn: true/.test(fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8")) &&
@@ -1309,6 +1315,27 @@ checkTrue(
     /desktopTask:\s*\{[^\n]*missAutoRun:\s*false/.test(mockSrcFp2),
   "默认值漂移 → 全局与账户初始不一致；默认必须 notify / 5 分钟，且「1小时内多次未响应弹窗自动运行」必须默认关闭（用户明确要求）"
 );
+{
+  const idleRuntimeSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-runtime.js"), "utf8");
+  const idleSettingsSrc = fs.readFileSync(
+    path.join(ROOT, "src-renderer", "src", "components", "SettingsForm.tsx"),
+    "utf8"
+  );
+  checkTrue(
+    "空闲触发阈值范围一致：后端归一化 + UI 两处 clamp 为 1~480，输入 max=480（1 分钟~8 小时）",
+    /Math\.min\(480,\s*Math\.max\(1,\s*Math\.floor\(n\)\)\)/.test(idleRuntimeSrc) &&
+      (idleSettingsSrc.match(/Math\.min\(480,\s*Math\.max\(1,\s*Math\.floor\(n\)\)\)/g) || []).length === 2 &&
+      /value=\{desktopIdleMinutes\}[\s\S]{0,80}?min=\{1\}[\s\S]{0,20}?max=\{480\}/.test(idleSettingsSrc),
+    "任一处仍为 60 → 后端截断 8 小时设置，或 UI 不让输入/保存超过 60"
+  );
+  const pkgIdle = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  checkTrue(
+    "空闲阈值 UI/配置持久化有独立离线回归入口",
+    pkgIdle.scripts["test:desktop-idle-ui"] === "node scripts/test-desktop-idle-ui.js" &&
+      pkgIdle.scripts["test:desktop-config"] === "node scripts/test-desktop-config.js",
+    "只靠静态正则没有运行时覆盖 → UI clamp/配置读写回归无法离线拦截"
+  );
+}
 checkTrue(
   "节流判定是**纯函数**且 now 由调用方注入（不读 new Date()）",
   /function shouldRunClaim\(\{[\s\S]{0,200}?now\s*\}\)/.test(tasksSrcFp2) &&
