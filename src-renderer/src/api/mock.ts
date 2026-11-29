@@ -28,7 +28,7 @@ import { mergeDeep } from "../utils";
 
 const DEFAULT_CONFIG: AppConfig = {
   useGlobal: true,
-  tasks: { sign: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false },
+  tasks: { sign: true, appCheckIn: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false },
   // 定期收取积分节奏 —— 必须与 config.js / global-config.js / types 逐字段对齐
   claimSchedule: { mode: "threshold", everyDays: 7, dailyAt: "09:00", threshold: 300 },
   // 桌面任务触发方式 —— 必须与 config.js / global-config.js / types 逐字段对齐
@@ -729,8 +729,8 @@ export function createMockApi(): ElectronApi {
       engines: [
         {
           key: "chromix",
-          label: "Chromix 155",
-          version: "155.0.8059.79",
+          label: "Chromix 157",
+          version: "157.0.8103.78",
           available: true,
           unavailableReason: "",
           notes: "默认内核。canvas / WebGL / 时区语言伪装完整，实测零崩溃。",

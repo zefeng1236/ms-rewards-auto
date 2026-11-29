@@ -29,6 +29,7 @@ const SCOPE_OPTIONS: SelectOption[] = [{ label: "总积分余额", value: "balan
 
 const TASK_LABELS: { key: keyof AppConfig["tasks"]; label: string; hint?: string }[] = [
   { key: "sign", label: "每日签入", hint: "每日打卡签到，获得固定积分奖励" },
+  { key: "appCheckIn", label: "App 每日签到", hint: "提交必应 App 签到，累积「连续签到到必应用 7 天」升级活动；每天一次，已签过不重复计分" },
   { key: "read", label: "阅读文章", hint: "自动阅读 MSN 文章，每篇 3 分，满额 30 分" },
   { key: "daily", label: "每日活动", hint: "首页每日三格活动，访问活动链接即可完成" },
   { key: "promos", label: "积分活动", hint: "earn 页更多活动，浏览指定网页获取积分" },

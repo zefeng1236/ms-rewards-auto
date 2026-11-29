@@ -82,6 +82,8 @@ export interface AppConfig {
   useGlobal?: boolean;
   tasks: {
     sign: boolean;
+    /** App 每日签到（2026-11-29）：累积「使用必应 APP 签到 / 连续签到 7 天」升级活动，默认开启 */
+    appCheckIn: boolean;
     read: boolean;
     /** 每日活动（dashboard dailySet），默认关闭 */
     daily: boolean;
@@ -240,7 +242,7 @@ export interface AppConfig {
        *  true 时不再回落普通 Chromium：指纹浏览器不可用就让本轮任务报错停下。
        *  前提是 enable=true；Docker 版不生效（容器里只有镜像内置的指纹浏览器）。 */
       noFallback: boolean;
-      /** 环境拟真内核：chromix = Chromix 155（默认）；fp150 = adryfish
+      /** 环境拟真内核：chromix = Chromix 157（默认）；fp150 = adryfish
        *  fingerprint-chromium 150（备用，当前不可选 —— 有 canvas 读像素崩溃缺陷，
        *  上游 issue #94 暂无补丁）。保留是为了等上游修好后直接放开选择。 */
       engine: string;

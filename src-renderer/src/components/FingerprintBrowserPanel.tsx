@@ -17,7 +17,7 @@ const FALLBACK: FpCfg = {
   enable: false,
   // 取消普通浏览器兜底（默认 false）。与 config.js / global-config.js 对齐
   noFallback: false,
-  // 与 GLOBAL_DEFAULTS 一致：默认内核是 Chromix 155（fp150 备用，当前不可选）
+  // 与 GLOBAL_DEFAULTS 一致：默认内核是 Chromix 157（fp150 备用，当前不可选）
   engine: "chromix",
   // 默认只留一个内核（切换时自动卸载旧的）
   singleEngineOnly: true,
@@ -251,8 +251,8 @@ export function FingerprintBrowserPanel() {
       : [
           {
             key: "chromix",
-            label: "Chromix 155",
-            version: st?.pinned || "155.0.8059.79",
+            label: "Chromix 157",
+            version: st?.pinned || "157.0.8103.78",
             available: true,
             unavailableReason: "",
             notes: "",
@@ -484,7 +484,7 @@ export function FingerprintBrowserPanel() {
             {pickedBlocked && (
               <div className="hint fp-note" style={{ marginTop: 4, color: "var(--warn, #d97706)" }}>
                 你选择的 {pickedEngine?.label} 当前不可用，本轮会回落到默认内核（
-                {engineOpts.find((e) => e.default)?.label || "Chromix 155"}）。请改选其他内核。
+                {engineOpts.find((e) => e.default)?.label || "Chromix 157"}）。请改选其他内核。
               </div>
             )}
 

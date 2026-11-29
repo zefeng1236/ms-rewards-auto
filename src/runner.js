@@ -164,6 +164,14 @@ async function runAccountGuarded(ctx, opts) {
  * @returns {Promise<object>} 结果对象（status / gained / points / reason / notInstalled …）
  */
 async function runDesktopTask(ctx, opts = {}) {
+  // 桌面任务有三个独立入口（空闲触发 / 通知授权 / 手动按钮）都不经过 runAccountGuarded，
+  // 不自己绑定账号上下文的话，插件日志只会落 app.log，账户详情页按 id 取日志拿到空数组。
+  // withContext 结束时恢复外层上下文：任务链里调用时 runAccountGuarded 已经设过账号。
+  return logger.withContext(ctx && ctx.id, ctx && ctx.name, () => runDesktopTaskInner(ctx, opts));
+}
+
+/** runDesktopTask 执行体；账号上下文由上方 wrapper 绑定并在结束时恢复 */
+async function runDesktopTaskInner(ctx, opts = {}) {
   try {
     const plugin = plugins.get("desktop-app-tasks");
     if (!plugin) return { status: "retry", reason: "插件 desktop-app-tasks 不可用" };
@@ -230,7 +238,11 @@ async function runDesktopTask(ctx, opts = {}) {
     }
     return result;
   } catch (e) {
-    return { status: "error", error: String((e && e.message) || e).slice(0, 120) };
+    // 2026-11-29：这里原来静默 return，用户看到 toast「spawn EPERM」但导出日志里
+    // 一条记录都没有，无法判案。错误必须落日志（含账号上下文，wrapper 已绑定）。
+    const msg = String((e && e.message) || e).slice(0, 120);
+    logger.error(`桌面任务执行异常: ${msg}`);
+    return { status: "error", error: msg };
   }
 }
 
@@ -250,6 +262,13 @@ async function runDesktopTask(ctx, opts = {}) {
  *   ran=true 表示真驱动了应用；todayUsed=true 表示当日额度已用过、本次未执行
  */
 async function runDesktopManual(ctx) {
+  // 手动按钮是独立入口（不经 runIds / runAccountGuarded），同样要绑定账号上下文；
+  // 内部还会调 runDesktopTask，两层 withContext 嵌套时各自恢复外层，互不干扰。
+  return logger.withContext(ctx && ctx.id, ctx && ctx.name, () => runDesktopManualInner(ctx));
+}
+
+/** runDesktopManual 执行体；账号上下文由上方 wrapper 绑定并在结束时恢复 */
+async function runDesktopManualInner(ctx) {
   try {
     const state = ctx.state;
     const todayNum = Number(state.getDateNum());
@@ -279,6 +298,7 @@ async function runDesktopManual(ctx) {
     };
   } catch (e) {
     const msg = String((e && e.message) || e).slice(0, 120);
+    logger.error(`手动执行桌面任务异常: ${msg}`);
     return { ok: false, ran: false, message: `执行失败：${msg}`, error: msg };
   }
 }
@@ -368,9 +388,11 @@ async function runOnce(ctxRaw, opts = {}) {
     return result;
   }
 
-  // 2. 获取 access token（签入/阅读需要）
+  // 2. 获取 access token（签入/阅读/App 签到需要）。
+  // ⚠️ 条件必须含 appCheckIn：只开 App 签到、关掉签入/阅读时，漏了它就拿不到 token，
+  // 签到会永远 skip(unauthorized)（2026-11-29 核对任务链时发现）。
   let token = null;
-  if (cfg.tasks.sign || cfg.tasks.read) {
+  if (cfg.tasks.sign || cfg.tasks.read || cfg.tasks.appCheckIn) {
     token = await auth.ensureAccessToken(ctx, interactive);
   }
   cancel.throwIfAborted();
@@ -459,6 +481,15 @@ async function runOnce(ctxRaw, opts = {}) {
    * 只看「今天这个时机查过没有」+「可领取是否 ≥ threshold（默认 300）」。
    * 放在任务链最前面：趁早把攒够的积分领掉，后面任务出错也不影响这一步。
    */
+  // App 每日签到 = 任务链第一步（2026-11-29 用户定「手机签到改成第一步」）。
+  // 累积「使用必应 APP 签到 / 连续签到到必应用 7 天」升级活动；开关 tasks.appCheckIn。
+  // 硬前置保留在它之前：区域拦截 / 取 token / 登录态判定 / 风控暂停 ——
+  // 签到是写请求，不能绕过这四道保护抢跑。
+  const rAppCheckIn = token ? await tasks.taskAppCheckIn(ctx, token) : { status: "skip", gained: 0, unauthorized: true };
+  result.tasks.appCheckIn = rAppCheckIn;
+  persistSummary();
+  cancel.throwIfAborted();
+
   if (cfg.tasks.claim) {
     try {
       const rStart = await tasks.taskClaimByThreshold(ctx, { trigger: "start" });
@@ -617,6 +648,27 @@ async function runOnce(ctxRaw, opts = {}) {
         : "未运行"
     }`
   );
+
+  // App 签到与总连续天数（2026-11-29 用户反馈补）：
+  // 让「连续签到 / 连续搜索到底涨没涨」在每日汇总里直接可见，不再只能去微软页面猜。
+  const ciPoint = Number(state.get().appCheckInPoint) || 0;
+  lines.push(
+    `📱 App 签到: ${
+      rAppCheckIn.disabled
+        ? "未启用"
+        : rAppCheckIn.unauthorized
+        ? "跳过(未授权)"
+        : rAppCheckIn.status === "done"
+        ? `已签到 +${ciPoint} 分`
+        : rAppCheckIn.doneToday
+        ? "今日已签到"
+        : rAppCheckIn.status === "error"
+        ? `失败(${rAppCheckIn.error || "未知错误"})`
+        : "未运行"
+    }`
+  );
+  const streakDays = Number(state.get().streakDays) || 0;
+  if (streakDays > 0) lines.push(`🔥 连续天数: ${streakDays} 天（微软总 streak）`);
 
   // 阅读：按需求改成显示篇数而不是分数
   const ra = state.get().readArticles || {};

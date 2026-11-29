@@ -226,7 +226,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 #   - 写 version.txt：让 src/fingerprint-browser.js 的 installedVersion() 能报出版本号
 #     （与桌面版运行时下载安装的产物同构，状态接口不用为 Docker 单独开分支）。
 #   - ldd 自检：缺运行库直接让构建失败，而不是等用户在容器里看到浏览器起不来。
-ARG FPCB_VERSION=155.0.8059.79
+ARG FPCB_VERSION=157.0.8103.78
 ARG FPCB_URL=https://github.com/xiaozhou26/Chromix/releases/download/v${FPCB_VERSION}/chromix-linux-x64.zip
 ARG FPCB_PROXY=https://gh-proxy.com/
 RUN set -eux; \

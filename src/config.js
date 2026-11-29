@@ -14,6 +14,9 @@ const DEFAULTS = {
   // 任务开关
   tasks: {
     sign: true,    // 每日签入
+    // App 每日签到（2026-11-29）：累积「使用必应 APP 签到 / 连续签到到必应用 7 天」升级活动。
+    // 默认开启：每天一次幂等提交，已签过不会重复计分；关闭后微软侧签到 streak 不再累积。
+    appCheckIn: true,
     read: true,    // 阅读文章
     promos: true,  // 积分活动（earn 页更多活动）
     daily: true,   // 每日活动（dashboard dailySet，每日三格）
@@ -186,7 +189,7 @@ const DEFAULTS = {
       // 前提：必须先启用 enable（未启用时不允许勾选，见 resolveBrowserSource）。
       // Docker 版不生效：容器里只有镜像内置的指纹浏览器，本就是「无兜底」。
       noFallback: false,
-      // 环境拟真内核（2026-10-06）：chromix=Chromix 155（默认）/ fp150=旧内核（备用，当前不可选）
+      // 环境拟真内核（2026-10-06）：chromix=Chromix 157（默认）/ fp150=旧内核（备用，当前不可选）
       // 非法值回落 chromix；两个内核的差异全在 src/fingerprint-browser.js 的 ENGINES 里
       engine: "chromix",
       // 只保留单个内核（默认开）：切换内核时自动卸载上一个，省 ~500MB 磁盘

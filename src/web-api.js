@@ -526,8 +526,10 @@ function createApi({ emit }) {
       const vg = core.vaultGuard();
       if (vg) return { ok: false, ran: false, message: vg.error || "保险库未解锁", error: vg.error };
       if (core.isRunning()) return { ok: false, ran: false, message: "已有任务正在运行，请稍候", error: "已有任务正在运行" };
-      if (!accounts.get(id)) return { ok: false, ran: false, message: "账户不存在", error: "账户不存在" };
-      return require("./runner").runDesktopManual(accounts.context(id));
+      const acc = accounts.get(id);
+      if (!acc) return { ok: false, ran: false, message: "账户不存在", error: "账户不存在" };
+      // Web/Docker 版同样不经 runAccountGuarded，独立入口要自己绑定账号日志上下文
+      return logger.withContext(id, acc.name, () => require("./runner").runDesktopManual(accounts.context(id)));
     },
 
     /* ------------------------ 日历 / 签到勋章 ------------------------ */

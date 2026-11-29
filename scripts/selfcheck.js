@@ -375,6 +375,111 @@ checkTrue(
     "汇总推送只在 runner 末尾，手动入口不主动推就永远收不到消息 → 用户看到「也不推送」"
   );
 }
+// —— 桌面任务日志归属账号（2026-11-28 用户报障）——
+// 空闲触发 / 通知授权 / 手动按钮三个入口都不经 runAccountGuarded；不自己绑上下文时
+// logger.write() 的 accountId 恒为 null，日志只落 app.log，详情页按 id 取日志拿到空数组。
+{
+  const loggerCtxSrc = fs.readFileSync(path.join(ROOT, "src", "logger.js"), "utf8");
+  const runnerCtxSrc = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+  const mainCtxSrc = fs.readFileSync(path.join(ROOT, "src", "electron-main.js"), "utf8");
+  const webCtxSrc = fs.readFileSync(path.join(ROOT, "src", "web-api.js"), "utf8");
+  checkTrue(
+    "桌面任务日志归属账号：logger 提供可恢复的 withContext（不能无条件 clearContext）",
+    /withContext: async \(id, name, fn\)/.test(loggerCtxSrc) &&
+      /const prevAccount = currentAccount \? \{ \.\.\.currentAccount \} : null;/.test(loggerCtxSrc) &&
+      /currentTag = prevTag;/.test(loggerCtxSrc),
+    "桌面任务也会嵌在 runOnce 任务链里；无条件 clearContext 会清掉外层账号，后续活动/搜索日志全部退化成全局日志"
+  );
+  checkTrue(
+    "桌面任务日志归属账号：runner 两个入口都绑定账号上下文",
+    /async function runDesktopTask\(ctx, opts = \{\}\) \{[\s\S]{0,320}?logger\.withContext\(/.test(runnerCtxSrc) &&
+      /async function runDesktopManual\(ctx\) \{[\s\S]{0,320}?logger\.withContext\(/.test(runnerCtxSrc)
+  );
+  checkTrue(
+    "桌面任务日志归属账号：空闲触发 / 手动 IPC / Web 三个独立入口也绑定",
+    /async function executeDesktopIdleRun\([\s\S]{0,1600}?logger\.withContext\(/.test(mainCtxSrc) &&
+      /ipcMain\.handle\("account:desktopRunManual"[\s\S]{0,700}?logger\.withContext\(/.test(mainCtxSrc) &&
+      /desktopRunManual\(id\) \{[\s\S]{0,700}?logger\.withContext\(/.test(webCtxSrc)
+  );
+  checkTrue(
+    "桌面任务日志归属账号有独立离线回归入口（test:desktop-log-context）",
+    JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["test:desktop-log-context"] ===
+      "node scripts/test-desktop-log-context.js"
+  );
+}
+// —— 桌面应用启动失败必须可观测（2026-11-29 用户反馈 spawn EPERM 却无日志）——
+{
+  const daSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-app.js"), "utf8");
+  const rnSrc = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+  checkTrue(
+    "桌面应用 spawn 失败：同步 throw 与 error 事件都落日志并立刻返回可读原因",
+    /let spawnError = null;/.test(daSrc) &&
+      /catch \(e\) \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动被系统拒绝/.test(daSrc) &&
+      /child\.on\("error", \(e\) => \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动失败/.test(daSrc) &&
+      /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/.test(daSrc),
+    "原来 error 只 warn 且继续空等 30s 报「端口未就绪」，同步 throw 被上层静默吞掉 → 用户见 EPERM 而日志无记录"
+  );
+  checkTrue(
+    "EPERM/EACCES 翻译成可操作原因（安全软件 / 目录执行权限），不再伪装成超时",
+    /function describeSpawnError\(e, exePath\)/.test(daSrc) &&
+      /code === "EPERM" \|\| code === "EACCES"/.test(daSrc) &&
+      /安全软件/.test(daSrc) &&
+      /describeSpawnError,/.test(daSrc)
+  );
+  checkTrue(
+    "runner 桌面两个入口的 catch 必须落日志（不再静默 return）",
+    /logger\.error\(`桌面任务执行异常: \$\{msg\}`\)/.test(rnSrc) &&
+      /logger\.error\(`手动执行桌面任务异常: \$\{msg\}`\)/.test(rnSrc)
+  );
+}
+// —— App 每日签到（2026-11-29 用户反馈「不记录微软 APP 签到」）——
+{
+  const ciTasks = fs.readFileSync(path.join(ROOT, "src", "tasks.js"), "utf8");
+  const ciRewards = fs.readFileSync(path.join(ROOT, "src", "rewards.js"), "utf8");
+  const ciRunner = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+  checkTrue(
+    "App 签到载荷：type=103 / SAIOS / startapp，且今日已签不重复 POST",
+    /type: 103,/.test(ciTasks) && /channel: "SAIOS",/.test(ciTasks) &&
+      /"x-rewards-partnerid": "startapp"/.test(ciTasks) &&
+      /if \(pro\.ok && pro\.checkedInToday\) \{/.test(ciTasks) &&
+      /lastAppCheckInDate \|\| 0\) === Number\(state\.getDateNum\(\)\)/.test(ciTasks) &&
+      /const fresh = await rewards\.getCheckInPro\(ctx, token\);/.test(ciTasks),
+    "签到卡 progress/last_updated 实测不随 type=103 更新 → 判重主判据必须是本地按天账本；成功后重读落服务器 streak"
+  );
+  checkTrue(
+    "签到/连续天数只读解析：签到卡与 streak 计数器同一次 dapi/me 读出",
+    /const CHECKIN_OFFER_ID = "Gamification_Sapphire_DailyCheckIn";/.test(ciRewards) &&
+      /const STREAK_PROMO_NAME = "Gamification_Streak_Counter_Promotion";/.test(ciRewards) &&
+      /async function getCheckInPro\(ctx, token\)/.test(ciRewards)
+  );
+  checkTrue(
+    "App 签到接进任务链与每日汇总（含连续天数行）",
+    /tasks\.taskAppCheckIn\(ctx, token\)/.test(ciRunner) &&
+      /App 签到: /.test(ciRunner) && /连续天数: /.test(ciRunner)
+  );
+  checkTrue(
+    "取 token 的条件含 appCheckIn（只开 App 签到时也要拿 token）",
+    /cfg\.tasks\.sign \|\| cfg\.tasks\.read \|\| cfg\.tasks\.appCheckIn/.test(ciRunner),
+    "漏了 appCheckIn 时，关掉签入/阅读只开 App 签到的账户会永远 skip(unauthorized)"
+  );
+  checkTrue(
+    "App 签到是任务链第一步（在阈值补领 / PC 签入 / 阅读之前）",
+    ciRunner.indexOf("tasks.taskAppCheckIn(ctx, token)") <
+      ciRunner.indexOf('tasks.taskClaimByThreshold(ctx, { trigger: "start" })') &&
+      ciRunner.indexOf("tasks.taskAppCheckIn(ctx, token)") < ciRunner.indexOf("tasks.taskSign(ctx, token)") &&
+      ciRunner.indexOf("tasks.taskAppCheckIn(ctx, token)") < ciRunner.indexOf("tasks.taskRead(ctx, token)"),
+    "2026-11-29 用户定手机签到排第一步；区域/token/登录/风控四道硬前置仍保留在其前"
+  );
+  checkTrue(
+    "App 签到开关四处对齐 + 独立离线回归入口",
+    /appCheckIn: true/.test(fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8")) &&
+      /appCheckIn: true/.test(fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8")) &&
+      /appCheckIn: boolean/.test(fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8")) &&
+      /appCheckIn: true/.test(fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8")) &&
+      JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["test:app-checkin"] ===
+        "node scripts/test-app-checkin.js"
+  );
+}
 // —— 确认按钮匹配：2026-11-06 日志给出真实文案「2,845 待领取 领取积分」——
 checkTrue(
   "确认按钮匹配规则单一真源：主文档 / iframe / 落地页共用 findClaimActionInPage",
@@ -906,8 +1011,8 @@ check("global-config：每日活动默认启用", globalDefaults.tasks.daily, tr
 check("global-config：定期收取积分默认关闭", globalDefaults.tasks.claim, false);
 check("global-config：IP 服务默认 bing", globalDefaults.region.ipProvider, "bing");
 checkTrue(
-  "渲染层 mock 新开关默认同步（daily:true / claim:false / desktopApp:false / ipProvider:bing）",
-  /tasks: \{ sign: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false \}/.test(mockSrc) &&
+  "渲染层 mock 新开关默认同步（appCheckIn:true / daily:true / claim:false / desktopApp:false / ipProvider:bing）",
+  /tasks: \{ sign: true, appCheckIn: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false \}/.test(mockSrc) &&
     /region: \{ lock: true, ipProvider: "bing" \}/.test(mockSrc)
 );
 
@@ -2118,9 +2223,11 @@ checkTrue(
   "关于页与第三方声明都保留 MRS助手 作者主页引用（hs2049.cn）",
   /key:\s*"hs2049"/.test(aboutSrcCredit) &&
     /name:\s*"怀沙"/.test(aboutSrcCredit) &&
-    aboutSrcCredit.includes("https://hs2049.cn/") &&
+    // 守卫本意是「源码/声明里保留作者主页引用」，用锚定 scheme+host 的正则而非
+    // 子串 includes（CodeQL js/incomplete-url-substring-sanitization #24/#25）
+    /https:\/\/hs2049\.cn\//.test(aboutSrcCredit) &&
     /\.credit-hs2049 \{/.test(cssCredit) &&
-    fs.readFileSync(noticesPath, "utf8").includes("https://hs2049.cn/"),
+    /https:\/\/hs2049\.cn\//.test(fs.readFileSync(noticesPath, "utf8")),
   "用户 2026-11-17 指定：软件内关于要加引用说明 + 作者主页链接，About/THIRD_PARTY_NOTICES 两处都不能少"
 );
 
@@ -7464,15 +7571,18 @@ console.log("\n【R】0.14.0 新功能（内核升级 + 后台 staging + 停止�
 
 // 内核版本：2026-10-05 从 adryfish/fingerprint-chromium 150 换成 xiaozhou26/Chromix 154，
 // 2026-10-27 再升到 Chromix 155.0.8059.79（上游修了启动时区同步 / PNG 导出 / FromUtf8）。
+// 2026-11-29 再升到 Chromix 157.0.8103.78（上游 2026-11-20 发布，用户要求更新到最新版）。
 // 守卫改成「断言具体版本」而不是「断言等于某个可变量」——升级时故意让它变红，
 // 逼着同步 Dockerfile / THIRD_PARTY_NOTICES / UI 文案（这四处漂移会 404 或误导用户）。
 // 2026-10-06 起是两个内核并存（用户要求保留 fp150 备用，等上游修 bug 后开放自选）。
 const fpSrcR = fpbSrc; // 同一份源码，前面 2426 行已读
 checkTrue(
-  "默认内核为 Chromix 155.0.8059.79（2026-10-05 从 fp-chromium 150 换、10-27 升 155，理由见 fingerprint-browser.js 注释）",
-  /version:\s*"155\.0\.8059\.79"/.test(fpSrcR) &&
+  "默认内核为 Chromix 157.0.8103.78（2026-10-05 从 fp-chromium 150 换、10-27 升 155、11-29 升 157，理由见 fingerprint-browser.js 注释）",
+  /version:\s*"157\.0\.8103\.78"/.test(fpSrcR) &&
     /repo:\s*"xiaozhou26\/Chromix"/.test(fpSrcR) &&
-    /const DEFAULT_ENGINE = "chromix"/.test(fpSrcR),
+    /const DEFAULT_ENGINE = "chromix"/.test(fpSrcR) &&
+    // label 是用户可见文案（设置页内核名），必须跟着主版本走 —— 11-29 升 157 时漏改过
+    /label:\s*"Chromix 157"/.test(fpSrcR),
   fpSrcR.match(/chromix:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/)?.[1] || "(未匹配)"
 );
 checkTrue(

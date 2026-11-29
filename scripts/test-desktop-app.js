@@ -265,10 +265,23 @@ function stubsFor(sc) {
         sc.spawnCount = (sc.spawnCount || 0) + 1;
         if (sc.spawnCount > sc.crashAfterRounds) sc.recovered = false;
       }
+      // 2026-11-29：模拟系统拒绝启动的两种形态（同步 throw / 异步 error 事件）
+      if (sc.spawnThrow) {
+        const e = new Error(`spawn ${sc.spawnThrow}`);
+        e.code = sc.spawnThrow;
+        throw e;
+      }
+      const handlers = {};
+      const child = { on(ev, cb) { handlers[ev] = cb; }, unref() {} };
+      if (sc.spawnErrorCode) {
+        const e = new Error(`spawn ${sc.spawnErrorCode}`);
+        e.code = sc.spawnErrorCode;
+        setImmediate(() => { if (handlers.error) handlers.error(e); });
+      }
       // spawn 之后端口就绪，避免 ensureStarted 的等待循环空转
       sc.portReady = true;
       sc.justStopped = false;
-      return { on() {}, unref() {} };
+      return child;
     },
   };
   const okPort = () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: "ws://127.0.0.1:9333/devtools/browser/x" }) });
@@ -286,7 +299,11 @@ function stubsFor(sc) {
     "node:child_process": childProcess,
     "child_process": childProcess,
     "playwright-core": { chromium: { connectOverCDP: async () => sc.browser } },
-    "./logger": { info: (m) => sc.logs.push(String(m)), warn: (m) => sc.logs.push(String(m)) },
+    "./logger": {
+      info: (m) => sc.logs.push(String(m)),
+      warn: (m) => sc.logs.push(String(m)),
+      error: (m) => sc.logs.push(String(m)),
+    },
     "./storage-path": { resolve: (f) => path.join(sc.dir, String(f)) },
     "./feature-gates": { desktopAppGate: () => ({ allowed: sc.allowed, note: "测试中" }) },
     __fetch: fetchStub,
@@ -357,7 +374,10 @@ async function main() {
     const r = await mod.runDesktopApp(ctxWith(true), { onLog: (m) => sc.logs.push(m) });
     assert.equal(r.notLoggedIn, true);
     assert.match(String(r.reason), /未登录/);
-    assert.ok(String(r.detail).includes("login.live.com"), "detail 没带当前页面");
+    // 从 detail 文案里提取 URL 后按 hostname 精确判定（子串 includes 会被
+    // 伪装域名骗过，CodeQL js/incomplete-url-substring-sanitization #22）
+    const detailUrl = String(r.detail).match(/https?:\/\/\S+/);
+    assert.ok(detailUrl && new URL(detailUrl[0]).hostname === "login.live.com", "detail 没带当前登录页 URL");
   });
 
   // ⑥ 进度解析：中文 / 英文 / 无进度文本
@@ -683,6 +703,58 @@ async function main() {
     );
     const kills = sc.calls.filter((c) => /taskkill/i.test(c)).length;
     assert.equal(kills, 0, `恢复页短暂出现不该触发重启，实际 taskkill ${kills} 次`);
+  });
+
+  // ㉚ 2026-11-29 用户反馈「spawn EPERM 无法执行」：整份导出日志里一条记录都没有。
+  // 同步 throw 被上层 catch 静默吞掉、异步 error 只 warn 且继续空等 30s 报「端口未就绪」。
+  await test("spawn 同步 throw EPERM：立刻返回可读原因且落日志，不空等超时", async () => {
+    const sc = scenario({ portReady: false, spawnThrow: "EPERM" });
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(sc));
+    const t0 = Date.now();
+    const r = await mod.ensureStarted({ allowRestart: true, startTimeoutMs: 30000 });
+    assert.equal(r.ok, false);
+    assert.ok(/EPERM/.test(r.reason), `reason 应含 EPERM，实际=${r.reason}`);
+    assert.ok(/安全软件/.test(r.reason), "EPERM 必须翻译成可操作原因，不能只甩错误码");
+    assert.ok(Date.now() - t0 < 5000, "启动已失败不该空等到超时");
+    assert.ok(sc.logs.some((l) => l.includes("桌面应用启动被系统拒绝")), "同步 throw 必须落日志");
+  });
+
+  await test("spawn 异步 error EPERM：落日志并立刻返回，不伪装成端口超时", async () => {
+    const sc = scenario({ portReady: false, spawnErrorCode: "EPERM" });
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(sc));
+    const t0 = Date.now();
+    const r = await mod.ensureStarted({ allowRestart: true, startTimeoutMs: 30000 });
+    assert.equal(r.ok, false);
+    assert.ok(/EPERM/.test(r.reason), `reason 应含 EPERM，实际=${r.reason}`);
+    assert.ok(!/端口未就绪/.test(r.reason), "不能把权限失败报成端口超时");
+    assert.ok(Date.now() - t0 < 5000, "error 事件后不该继续空等");
+    assert.ok(sc.logs.some((l) => l.includes("桌面应用启动失败")), "异步 error 必须落日志");
+  });
+
+  await test("describeSpawnError：EPERM / EACCES / ENOENT / 未知 四类文案", async () => {
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(scenario({})));
+    const mk = (code) => { const e = new Error(`spawn ${code}`); e.code = code; return e; };
+    assert.ok(/安全软件/.test(mod.describeSpawnError(mk("EPERM"), "x.exe")));
+    assert.ok(/安全软件/.test(mod.describeSpawnError(mk("EACCES"), "x.exe")));
+    assert.ok(/x\.exe/.test(mod.describeSpawnError(mk("ENOENT"), "x.exe")));
+    assert.ok(/boom/.test(mod.describeSpawnError(new Error("boom"), "x.exe")));
+  });
+
+  await test("反例：启动失败日志降回 warn / 去掉 spawnError 早退 → 守卫变红", async () => {
+    const src = fs.readFileSync(DESKTOP_FILE, "utf8");
+    const guard = (s) =>
+      /let spawnError = null;/.test(s) &&
+      /catch \(e\) \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动被系统拒绝/.test(s) &&
+      /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/.test(s);
+    assert.equal(guard(src), true);
+    const old = src
+      .replace("logger.error(`桌面应用启动被系统拒绝", "logger.warn(`桌面应用启动被系统拒绝")
+      .replace(
+        /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/,
+        "// 旧写法：继续空等"
+      );
+    assert.notEqual(old, src, "注入失败：没找到要还原的写法");
+    assert.equal(guard(old), false);
   });
 
   console.log(lines.join("\n"));

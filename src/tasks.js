@@ -137,6 +137,101 @@ async function taskSign(ctx, token) {
   }
 }
 
+/* ============ App 每日签到（2026-11-29 用户反馈补） ============ */
+/**
+ * 「使用必应 APP 签到 / 连续签到到必应用 7 天」升级活动的每日提交。
+ *
+ * 载荷与渠道组合参照 MRS助手 26.11.23.1 的 DailyCheckIn（type=103 / SAIOS / startapp），
+ * 该组合在其用户侧实证可累积签到 streak；本项目此前只做 PC 签入，从未提交 App 签到，
+ * 微软侧签到卡（Gamification_Sapphire_DailyCheckIn）progress 恒停在上次手动签到。
+ *
+ * 先只读判「今天是否已签」，已签不重复 POST；未签才提交一次，按响应余额差判计分。
+ * HTTP 200 但余额不变 = 今日已签过（服务端幂等），不算失败。
+ */
+async function taskAppCheckIn(ctx, token) {
+  const state = ctx.state;
+  const cfg = ctx.config.get();
+  if (!cfg.tasks.appCheckIn) return { status: "skip", disabled: true };
+  if (!token) return { status: "skip", unauthorized: true };
+  // 「今日已签」主判据 = 本地按天账本。2026-11-29 真机实证：签到卡
+  // Gamification_Sapphire_DailyCheckIn 的 progress / last_updated **不随 type=103 提交更新**
+  // （签到成功 +5 分、streak +1 后仍恒 0 / 0001-01-01），拿它判重会每天重复 POST。
+  // 服务器卡 last_updated 只作辅助判据（见下方 pro.checkedInToday）。
+  if (Number(state.get().lastAppCheckInDate || 0) === Number(state.getDateNum())) {
+    logger.log("📱", "App 签到：本地账本显示今日已提交，不重复请求");
+    return { status: "skip", doneToday: true, gained: 0, streakDays: Number(state.get().streakDays) || 0 };
+  }
+  try {
+    const pro = await rewards.getCheckInPro(ctx, token);
+    if (pro.ok) {
+      state.get().streakDays = pro.streakDays;
+      state.get().appCheckInProgress = pro.checkInProgress;
+      state.save();
+    }
+    if (pro.ok && pro.checkedInToday) {
+      logger.log("📱", "App 签到：服务器显示今日已签到，不重复提交");
+      return { status: "skip", doneToday: true, gained: 0, streakDays: pro.streakDays };
+    }
+    const region = getRegion();
+    const res = await httpRequest({
+      method: "POST",
+      url: "https://prod.rewardsplatform.microsoft.com/dapi/me/activities",
+      headers: {
+        "content-type": "application/json; charset=UTF-8",
+        accept: "*/*",
+        "user-agent": rewards.UA_IOS_SAPPHIRE,
+        authorization: `Bearer ${token}`,
+        "x-rewards-appid": rewards.IOS_APP_ID,
+        "x-rewards-partnerid": "startapp",
+        "x-rewards-country": region,
+        "x-rewards-language": "zh-CN",
+        "x-rewards-flights": "rwgobig",
+        "x-rewards-ismobile": "true",
+      },
+      data: JSON.stringify({
+        risk_context: {},
+        type: 103,
+        channel: "SAIOS",
+        attributes: {},
+        id: randomUUID(),
+        amount: 1,
+        country: region,
+      }),
+      ctx,
+    });
+    let after = pro.balance;
+    try {
+      const j = JSON.parse(res.text || "{}");
+      after = Math.max(0, Number(j.response && j.response.balance) || 0);
+    } catch {}
+    const gained = pro.ok && after > pro.balance ? after - pro.balance : 0;
+    state.get().lastAppCheckInDate = state.getDateNum();
+    state.get().appCheckInPoint = gained;
+    state.save();
+    if (gained > 0) {
+      // 签到成功后重读一次：streak 以服务器为准（POST 响应里没有 streak 字段）。
+      // 真机实测若不重读，状态/汇总里落的是签到前的旧天数（服务器已 2、本地还写 1）。
+      const fresh = await rewards.getCheckInPro(ctx, token);
+      if (fresh.ok) {
+        state.get().streakDays = fresh.streakDays;
+        state.get().appCheckInProgress = fresh.checkInProgress;
+        state.save();
+        pro.streakDays = fresh.streakDays;
+      }
+      const msg = `📱App 签到完成！+${gained} 分（连续天数 ${pro.streakDays}）`;
+      logger.success(msg);
+      await notify.sendText(ctx, "MS积分任务-App签到", msg);
+      return { status: "done", gained, streakDays: pro.streakDays };
+    }
+    logger.log("📱", "App 签到已提交，余额未变化（今日已签到或当日无加分档位）");
+    return { status: "skip", doneToday: true, gained: 0, streakDays: pro.streakDays };
+  } catch (e) {
+    if (e && e.isAbort) throw e;
+    logger.error(`App 签到任务出错！${e.message}`);
+    return { status: "error", error: e.message };
+  }
+}
+
 /* ============ 阅读 ============ */
 async function taskRead(ctx, token) {
   const state = ctx.state;
@@ -1856,6 +1951,7 @@ async function taskSearch(ctx) {
 // 业务侧仍通过 taskDaily / taskPromos 调用。
 module.exports = {
   taskSign,
+  taskAppCheckIn,
   taskRead,
   taskDaily,
   taskPromos,

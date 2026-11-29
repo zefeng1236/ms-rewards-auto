@@ -278,25 +278,61 @@ async function ensureStarted(opts = {}) {
    * 全试过都不开端口；改用 ① 后 1.5 秒即就绪。两者同值、last-one-wins 无害，
    * 保留 ② 作兼容兜底。
    */
-  const child = spawn(exePath, [`--edge-webview-switches=${BROWSER_ARG}`], {
-    // ⚠️ BROWSER_ARG 自带 "--" 前缀，不能再补一次（曾拼成 ----remote-debugging-port=9333）。
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: BROWSER_ARG },
-    detached: true,
-    stdio: "ignore",
-    // ⚠️ 绝对不要加 windowsHide:true（2026-11-01 踩）：
-    // 它是 GUI 应用，隐藏窗口后 WebView2 的视口会塌成一条（实测 innerHeight=40），
-    // 页面里的卡片全部落在视口外 → Playwright 判定不可点击 → 每项都 click 超时。
-    // 端口照样能开、数据照样能读，只有「点」会失败，症状很容易被误判成选择器有问题。
-  });
-  child.on("error", (e) => logger.warn(`桌面应用启动失败: ${e.message}`));
-  child.unref();
+  // spawn 的失败有两种形态：同步 throw 与异步 error 事件。两者都必须落日志并
+  // 立刻返回可读原因 —— 2026-11-29 用户反馈「spawn EPERM 无法执行」时整份导出日志
+  // 里一条记录都没有：异常被上层 catch 静默吞掉，error 事件只 warn 且继续空等 30s，
+  // 最后报「端口未就绪」，把权限问题伪装成了超时问题。
+  let spawnError = null;
+  let child = null;
+  try {
+    child = spawn(exePath, [`--edge-webview-switches=${BROWSER_ARG}`], {
+      // ⚠️ BROWSER_ARG 自带 "--" 前缀，不能再补一次（曾拼成 ----remote-debugging-port=9333）。
+      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: BROWSER_ARG },
+      detached: true,
+      stdio: "ignore",
+      // ⚠️ 绝对不要加 windowsHide:true（2026-11-01 踩）：
+      // 它是 GUI 应用，隐藏窗口后 WebView2 的视口会塌成一条（实测 innerHeight=40），
+      // 页面里的卡片全部落在视口外 → Playwright 判定不可点击 → 每项都 click 超时。
+      // 端口照样能开、数据照样能读，只有「点」会失败，症状很容易被误判成选择器有问题。
+    });
+  } catch (e) {
+    spawnError = e;
+    logger.error(`桌面应用启动被系统拒绝: ${e && e.message}（exe=${exePath}）`);
+  }
+  if (child) {
+    child.on("error", (e) => {
+      spawnError = e;
+      logger.error(`桌面应用启动失败: ${e && e.message}（exe=${exePath}）`);
+    });
+    child.unref();
+  }
+  if (spawnError) return { ok: false, reason: describeSpawnError(spawnError, exePath), restarted };
 
   const deadline = Date.now() + startTimeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
+    // 启动已经失败就别再空等到超时：立刻把真实原因（如 EPERM）交还给调用方
+    if (spawnError) return { ok: false, reason: describeSpawnError(spawnError, exePath), restarted };
     if (await isPortReady()) return { ok: true, restarted };
   }
   return { ok: false, reason: "应用已启动但调试端口未就绪", restarted };
+}
+
+/**
+ * 把 spawn 的错误翻译成人能操作的原因（纯函数，便于离线断言）。
+ * EPERM/EACCES 在 Windows 上几乎都是「安全软件拦截」或「当前用户对应用目录无执行权限」
+ * （Rewards 是 MSIX 包，exe 落在受保护的 WindowsApps 下），不是网络或超时问题。
+ */
+function describeSpawnError(e, exePath) {
+  const code = e && e.code ? String(e.code) : "";
+  if (code === "EPERM" || code === "EACCES") {
+    return `系统拒绝启动 Rewards 桌面应用（${code}）：多为安全软件拦截，或当前用户对应用目录无执行权限；` +
+      `请在安全软件中放行本软件与 Rewards 应用，或改用管理员身份运行后重试`;
+  }
+  if (code === "ENOENT") {
+    return `找不到 Rewards 桌面应用可执行文件（${exePath || "路径为空"}），请确认已安装微软 Rewards 应用`;
+  }
+  return `桌面应用启动失败（${code || (e && e.message) || "未知错误"}）`;
 }
 
 /**
@@ -331,6 +367,23 @@ async function ensureViewport(page) {
     return false;
   } finally {
     if (session) await session.detach().catch(() => {});
+  }
+}
+
+/**
+ * 判定 URL 是否落在 rewards.bing.com（含其子域）。
+ *
+ * 用 hostname 精确比对而不是子串 includes：includes 会把
+ * `https://evil.com/?x=rewards.bing.com` 或 `https://rewards.bing.com.evil.com`
+ * 也判成真（CodeQL js/incomplete-url-substring-sanitization #20/#21/#23）。
+ * endsWith(".rewards.bing.com") 只放行真子域，不会放行后缀伪装域名。
+ */
+function isRewardsUrl(u) {
+  try {
+    const h = new URL(String(u)).hostname;
+    return h === "rewards.bing.com" || h.endsWith(".rewards.bing.com");
+  } catch {
+    return false;
   }
 }
 
@@ -375,7 +428,7 @@ async function pickMainPage(browser) {
   for (const p of pages) {
     if (await p.evaluate(() => window.__msRewardsIsMainWindow === true).catch(() => false)) return p;
   }
-  return pages.find((p) => p.url().includes("rewards.bing.com")) || pages[0] || null;
+  return pages.find((p) => isRewardsUrl(p.url())) || pages[0] || null;
 }
 
 /**
@@ -398,7 +451,7 @@ async function waitPageReady(page, tries = 16) {
     }
     // 未登录：应用停在 login.live.com 之类，再等 24 秒也不会变成 rewards 页，立即返回
     if (st && LOGIN_URL_RE.test(st.url)) return "login";
-    if (st && st.ready && st.url.includes("rewards.bing.com")) return true;
+    if (st && st.ready && isRewardsUrl(st.url)) return true;
     try {
       await page.waitForTimeout(1500);
     } catch {
@@ -438,7 +491,7 @@ async function waitForMainWindow(browser, onLog = () => {}, timeoutMs = 45000, g
       if (page) {
         const st = await page.evaluate(() => ({ ready: document.readyState !== "loading", url: location.href }));
         if (st && LOGIN_URL_RE.test(st.url)) return { page, login: true };
-        if (st && st.ready && st.url.includes("rewards.bing.com")) return { page, login: false };
+        if (st && st.ready && isRewardsUrl(st.url)) return { page, login: false };
         last = `当前页面 ${String(st && st.url).slice(0, 70)}`;
       } else {
         last = "CDP 里暂无可用页面";
@@ -1151,6 +1204,7 @@ module.exports = {
   resolveExePath,
   isPortReady,
   ensureStarted,
+  describeSpawnError,
   stop,
   ensureViewport,
   // 扫描与执行

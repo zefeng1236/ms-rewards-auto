@@ -20,6 +20,7 @@ const GLOBAL_FILE = sp.globalConfigFile;
 // 全局设置的默认值。注意这里不包含 useGlobal —— 那是账户级的标志。
 const GLOBAL_DEFAULTS = {
   tasks: {
+    appCheckIn: true,
     sign: true,
     read: true,
     promos: true,
@@ -130,7 +131,7 @@ const GLOBAL_DEFAULTS = {
       // 详见 config.js 同名注释。前提是 enable 已开启；Docker 版不生效（本就无兜底）。
       noFallback: false,
       // 环境拟真内核（2026-10-06 起两个内核并存，用户可自选）：
-      //   chromix = Chromix 155（默认，稳定）
+      //   chromix = Chromix 157（默认，稳定）
       //   fp150  = adryfish/fingerprint-chromium 150（备用，**当前不可选**：
       //             有 canvas 读像素崩溃缺陷，上游 issue #94 暂无补丁）
       // 保留 fp150 是为了等上游修好后能直接放开选择，不用重新写一遍适配。

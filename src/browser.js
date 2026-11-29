@@ -298,6 +298,9 @@ async function openContext(ctx, headless, opts) {
     //   Canvas 像素噪声、音频隔离、GPU 身份覆盖默认都**关闭**（上游 gpu-backend=native），
     //   要覆盖必须显式加 --fingerprint-pixel-noise=seeded / --fingerprint-audio-render=isolated。
     //   详见 .workbuddy/tmp/chromix155/指纹覆盖报告-155.md。
+    //   2026-11-29 升级 157 后已做同机对照实验（10 变体 × 双二进制，CDP 零注入）：
+    //   除 UA/brands/uaFullVersion 版本号外逐字段一致，同种子 canvas/audio 哈希跨版本稳定，
+    //   检测站 sannysoft 31/0、browserscan Normal 不变。见 chromix157/指纹覆盖报告-157.md。
     launchOpts.args.push(
       ...fpBrowser.buildArgs({
         seed: fpSeed,

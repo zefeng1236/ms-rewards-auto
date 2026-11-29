@@ -539,9 +539,86 @@ async function getReadPro(ctx, token) {
   }
 }
 
+/** App 每日签到卡（2026-11-29 真机只读探针确证：type=checkin，progress 为累计签到次数） */
+const CHECKIN_OFFER_ID = "Gamification_Sapphire_DailyCheckIn";
+/** 总连续天数计数器卡（与签到卡同在一次 dapi/me 响应里，activity_progress 即连续天数） */
+const STREAK_PROMO_NAME = "Gamification_Streak_Counter_Promotion";
+/**
+ * iOS Bing App 的 UA / appid。签到提交沿用参考实现（MRS助手 26.11.23.1 DailyCheckIn）
+ * 已验证的 SAIOS + startapp 渠道组合；阅读/搜索仍走本项目已实证的 SAAndroid 通道，互不混用。
+ */
+const UA_IOS_SAPPHIRE =
+  "Mozilla/5.0 (iPad; CPU iPad OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/605.1.15 BingSapphire/33.4.440603001";
+const IOS_APP_ID = "SAIOS/33.4.440603001";
+const DAPI_ME_URL = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=SAAndroid&options=613";
+
+/**
+ * 读 App 签到与总连续天数进度（只读 GET，不发任何写请求）。
+ *
+ * 2026-11-29 用户反馈「不记录微软 APP 签到 / 连续搜索七天不涨」：软件此前只做 PC 签入，
+ * 从未提交过 App 签到（type=103），微软侧签到卡 progress 恒停在上次手动签到。
+ * 这里把签到卡与 streak 计数器一并读出来：前者供 taskAppCheckIn 判「今天是否已签」，
+ * 后者进日志/汇总，让「连续天数到底涨没涨」有据可查（本机实证程序化搜索/活动被总 streak 认可）。
+ *
+ * @returns {Promise<{ok:boolean,balance:number,checkedInToday:boolean,checkInProgress:number,streakDays:number,streakUpdated:string}>}
+ */
+async function getCheckInPro(ctx, token) {
+  const fail = { ok: false, balance: 0, checkedInToday: false, checkInProgress: 0, streakDays: 0, streakUpdated: "" };
+  if (!token) return fail;
+  try {
+    const res = await httpRequest({
+      url: DAPI_ME_URL,
+      headers: {
+        "content-type": "application/json; charset=UTF-8",
+        "user-agent": UA_MOBILE,
+        authorization: `Bearer ${token}`,
+        "x-rewards-appid": "SAAndroid/31.4.2110003555",
+        "x-rewards-ismobile": "true",
+      },
+      ctx,
+    });
+    if (!res.text) return fail;
+    const data = JSON.parse(res.text);
+    const resp = data.response || {};
+    const promos = resp.promotions || [];
+    const card = promos.find((x) => x.attributes && x.attributes.offerid === CHECKIN_OFFER_ID);
+    const streak = promos.find((x) => x.name === STREAK_PROMO_NAME);
+    const at = (card && card.attributes) || {};
+    const st = (streak && streak.attributes) || {};
+    // last_updated 是 UTC 时间戳；与当前 UTC 日期比较判「今天是否已签」。
+    // ⚠️ 2026-11-29 真机实证：该卡 progress / last_updated **不随 type=103 提交更新**
+    // （签到 +5 分、streak +1 之后仍恒 0 / 0001-01-01），故此判据只作辅助；
+    // 「今日已签」的主判据是 tasks.taskAppCheckIn 的本地按天账本。
+    // 即便判据偏差导致多提交一次，type=103 服务端幂等（重复提交 activity.p=0），不会重复计分。
+    const updated = String(at.last_updated || "");
+    const checkedInToday = updated.slice(0, 10) === new Date().toISOString().slice(0, 10);
+    const streakDays = Math.max(0, Number(st.activity_progress) || 0);
+    logger.info(
+      `会员进度(dapi/me): 连续天数=${streakDays}（更新 ${String(st.last_updated || "无").slice(0, 19)}）；` +
+      `App 签到累计=${Math.max(0, Number(at.progress) || 0)}（上次 ${updated.slice(0, 19) || "无"}）`
+    );
+    return {
+      ok: true,
+      balance: Math.max(0, Number(resp.balance) || 0),
+      checkedInToday,
+      checkInProgress: Math.max(0, Number(at.progress) || 0),
+      streakDays,
+      streakUpdated: String(st.last_updated || ""),
+    };
+  } catch (e) {
+    logger.warn(`App 签到/连续天数进度获取出错: ${e.message}`);
+    return fail;
+  }
+}
+
 module.exports = {
   UA_PC,
   UA_MOBILE,
+  UA_IOS_SAPPHIRE,
+  IOS_APP_ID,
+  CHECKIN_OFFER_ID,
+  STREAK_PROMO_NAME,
+  getCheckInPro,
   READ_OFFER_ID,
   POINTS_PER_ARTICLE,
   LOCK_REGION_LABEL,

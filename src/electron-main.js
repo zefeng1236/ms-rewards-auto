@@ -1028,20 +1028,24 @@ async function executeDesktopIdleRun(authorized) {
   }
   setRunning(true);
   try {
-    logger.info(`桌面任务空闲触发（${authorized ? "通知授权" : "自动"}，账户「${ctx.name}」）`);
-    const r = await runner.runDesktopTask(ctx, { forceDesktop: true });
-    const line = runner.formatDesktopLine(r);
-    logger.info(`桌面任务空闲触发结果: ${line}`);
-    // 执行完给用户一条系统通知（进程已被 runDesktopTask 结束），不用开软件就能看到结果
-    try {
-      if (Notification.isSupported()) {
-        const n = new Notification({ title: "桌面任务已执行", body: `${line}（Rewards 应用已关闭）`, silent: false });
-        n.on("click", () => showWindow());
-        n.show();
+    // 空闲触发 / 通知授权是独立入口，不经 runAccountGuarded；绑定账号上下文后
+    // 触发与结果日志才会进账号运行日志（withContext 结束时恢复原来的全局上下文）。
+    await logger.withContext(ctx.id, ctx.name, async () => {
+      logger.info(`桌面任务空闲触发（${authorized ? "通知授权" : "自动"}，账户「${ctx.name}」）`);
+      const r = await runner.runDesktopTask(ctx, { forceDesktop: true });
+      const line = runner.formatDesktopLine(r);
+      logger.info(`桌面任务空闲触发结果: ${line}`);
+      // 执行完给用户一条系统通知（进程已被 runDesktopTask 结束），不用开软件就能看到结果
+      try {
+        if (Notification.isSupported()) {
+          const n = new Notification({ title: "桌面任务已执行", body: `${line}（Rewards 应用已关闭）`, silent: false });
+          n.on("click", () => showWindow());
+          n.show();
+        }
+      } catch {
+        /* 通知失败不影响结果 */
       }
-    } catch {
-      /* 通知失败不影响结果 */
-    }
+    });
   } catch (e) {
     logger.warn(`桌面任务空闲触发失败: ${String((e && e.message) || e).slice(0, 100)}`);
   } finally {
@@ -2078,7 +2082,8 @@ function registerIpc() {
     const acc = accounts.get(id);
     if (!acc) return { ok: false, ran: false, message: "账户不存在", error: "账户不存在" };
     try {
-      return await runner.runDesktopManual(accounts.context(id));
+      // 手动按钮同样是独立入口：绑定账号上下文，执行期日志才进详情页运行日志
+      return await logger.withContext(id, acc.name, () => runner.runDesktopManual(accounts.context(id)));
     } catch (e) {
       const msg = String((e && e.message) || e).slice(0, 160);
       logger.warn(`手动执行桌面任务失败: ${msg}`);

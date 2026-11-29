@@ -173,6 +173,35 @@ const logger = {
     currentAccount = null;
     currentTag = "";
   },
+  /**
+   * 在指定账号上下文里执行一段逻辑，结束后恢复原上下文。
+   *
+   * ⚠️ 为什么不能直接 `setContext` + `finally clearContext`：logger 是全局单例，
+   * 上下文没有栈。桌面任务既可能从独立入口（空闲触发 / 通知授权 / 手动按钮）进来，
+   * 也可能嵌在 runOnce 的任务链里（runAccountGuarded 已设过上下文）。无条件
+   * clearContext 会连外层的账号上下文一起清掉，后面的活动 / 搜索日志全部退化成全局日志。
+   *
+   * 只有 accountId 非空的条目才会进账号环形缓冲、落 `logs/accounts/<id>/<date>.jsonl`、
+   * 并通过 `account-log` 推给详情页；独立入口不绑上下文时这三处都拿不到（2026-11-28 报障）。
+   *
+   * @param {string|number|null} id
+   * @param {string} [name]
+   * @param {() => Promise<any>|any} fn
+   */
+  withContext: async (id, name, fn) => {
+    if (id == null) return fn();
+    const prevAccount = currentAccount ? { ...currentAccount } : null;
+    const prevTag = currentTag;
+    logger.setContext(id, name);
+    try {
+      return await fn();
+    } finally {
+      if (prevAccount) logger.setContext(prevAccount.id, prevAccount.name);
+      else logger.clearContext();
+      // setContext 会把前缀标签改成账号名，这里恢复外层的自定义标签（setTag）
+      currentTag = prevTag;
+    }
+  },
   /** 取某账号的最近日志（结构化条目副本），无记录返回空数组 */
   getAccountLogs: (id) => {
     const buf = accountBuffers.get(String(id));

@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -30,7 +30,9 @@
     "test:notify-guard": "node scripts/test-desktop-notify-guard.js",
     "test:presence": "node scripts/test-desktop-presence.js",
     "test:desktop-toast": "node scripts/test-desktop-toast.js",
+    "test:app-checkin": "node scripts/test-app-checkin.js",
     "test:daily-quota": "node scripts/test-daily-quota.js",
+    "test:desktop-log-context": "node scripts/test-desktop-log-context.js",
     "test:force-run": "node scripts/test-force-run.js",
     "test:keep-alive": "node scripts/test-keep-alive.js",
     "test:mobile-quota": "node scripts/test-mobile-quota.js",
@@ -59,6 +61,21 @@
     "rcedit": "^5.0.2",
     "typescript": "^5.9.3",
     "vite": "^8.3.2"
+  },
+  "overrides": {
+    "follow-redirects": "1.16.2",
+    "app-builder-lib": {
+      "minimatch": "11.0.1"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.1"
+    },
+    "glob": {
+      "minimatch": "3.1.5"
+    },
+    "dir-compare": {
+      "minimatch": "3.1.5"
+    }
   },
   "build": {
     "appId": "com.hermlt.msrewards",
