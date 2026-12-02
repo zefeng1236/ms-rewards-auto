@@ -2,6 +2,7 @@ const logger = require("./logger");
 const fs = require("fs");
 const path = require("path");
 const updateSignature = require("./update-signature");
+const aria2 = require("./aria2-downloader");
 
 const OWNER = "zefeng1236";
 const REPO = "ms-rewards-auto";
@@ -10,8 +11,9 @@ const RELEASES_API = `https://api.github.com/repos/${OWNER}/${REPO}/releases`;
 /** 安装包在更新目录下的子目录名 */
 const UPDATE_SUBDIR = "updates";
 
-/* 与环境拟真浏览器同源：项目内已验证 gh-proxy 节点按当前默认顺序做 GitHub 加速 */
+/* 默认先用用户自建 GitHub 加速器，失败沿 gh-proxy 节点链回落，最后直连 */
 const MIRROR_PREFIXES = [
+  "https://rewards.zefeng.dpdns.org/",
   "https://cdn.gh-proxy.org/",
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",
@@ -295,14 +297,98 @@ const STALL_IDLE_MS = 30000;
  * 为什么不是 electron 的 session.downloadURL：那个走 Chromium 下载栈，
  * 一来在无窗口/后台场景不好用，二来镜像链需要逐个试（下载栈没法优雅回退）。
  */
-async function downloadUpdate({ url, destFile, signal, onProgress }) {
+async function downloadUpdate({ url, destFile, signal, onProgress, engine, connections, expectedSha256 }) {
   const rawUrl = String(url || "");
   if (!rawUrl) return { ok: false, error: "缺少下载地址" };
 
   const partFile = destFile + PART_SUFFIX;
+
+  // 已有完整包且哈希吻合就直接用，别为了换引擎重复下 100MB。
+  // 这里比的是**验签得到的 trustedSha**（由主进程传入），不是界面传值。
+  const trusted = String(expectedSha256 || "").toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(trusted) && fs.existsSync(destFile)) {
+    try {
+      const cached = await sha256File(destFile);
+      if (cached.toLowerCase() === trusted) {
+        return { ok: true, path: destFile, bytes: fs.statSync(destFile).size, sha256: cached, engine: "cache" };
+      }
+    } catch {}
+  }
+
+  // aria2-next 主引擎（用户 2026-12-02 定）：默认启用，仅 engine==="node" 时跳过。
+  // 二进制缺失/哈希不符/启动失败/全镜像失败 → 一律回落到下面的 Node.js 镜像链。
+  if (engine !== "node") {
+    const info = await aria2.getAria2Info();
+    if (info.ok) {
+      const n = Number(connections) > 0 ? Number(connections) : aria2.DEFAULT_CONNECTIONS;
+      logger.info(`[downloadUpdate] aria2-next ${info.version}，${n} 连接`);
+      let lastAriaErr = "";
+      for (const prefix of MIRROR_PREFIXES) {
+        if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };
+        const r = await aria2.downloadWithAria2({
+          url: prefix + rawUrl,
+          destFile: partFile,
+          signal,
+          onProgress,
+          connections: n,
+          expectedSha256: trusted,
+        });
+        if (r.canceled) return { ok: false, canceled: true, error: "下载已取消" };
+        if (r.ok) {
+          // 公共校验绝不旁路：与 Node.js 路径一样验 MZ 魔数，
+          // 挡住「HTTP 200 + HTML 错误页」被当成安装包落盘。
+          let headOk = false;
+          try {
+            const fd = fs.openSync(partFile, "r");
+            const head = Buffer.alloc(2);
+            const got = fs.readSync(fd, head, 0, 2, 0);
+            fs.closeSync(fd);
+            headOk = got === 2 && head[0] === 0x4d && head[1] === 0x5a;
+          } catch {}
+          if (!headOk) {
+            lastAriaErr = "下载内容不是 Windows 可执行文件（疑似镜像错误页）";
+            for (const f of [partFile, partFile + ".aria2"]) {
+              try {
+                fs.rmSync(f, { force: true });
+              } catch {}
+            }
+            continue;
+          }
+          // 与 Node.js 路径一致：先写 .part，校验通过后才原子替换成正式文件名
+          try {
+            fs.rmSync(destFile, { force: true });
+            fs.renameSync(partFile, destFile);
+          } catch (e) {
+            return { ok: false, error: `下载完成但无法落盘：${e.message}` };
+          }
+          try {
+            fs.rmSync(partFile + ".aria2", { force: true });
+          } catch {}
+          return { ok: true, path: destFile, bytes: r.bytes, sha256: r.sha256, engine: "aria2" };
+        }
+        lastAriaErr = r.error || "aria2-next 下载失败";
+        // 换镜像前清掉 aria2 的续传状态：不同 URL 的 .aria2 控制文件不能复用
+        for (const f of [partFile, partFile + ".aria2"]) {
+          try {
+            fs.rmSync(f, { force: true });
+          } catch {}
+        }
+      }
+      logger.warn(`[downloadUpdate] aria2-next 全镜像失败，回退 Node.js：${lastAriaErr}`);
+      // ⚠️ aria2 的多连接会把高偏移先写进去，文件大小可能已经等于 total 但中间有空洞。
+      //    直接留给 Node.js 的 Range 续传会拼出坏包，所以回退前必须清场。
+      for (const f of [partFile, partFile + ".aria2"]) {
+        try {
+          fs.rmSync(f, { force: true });
+        } catch {}
+      }
+    } else {
+      logger.warn(`[downloadUpdate] aria2-next 不可用，回退 Node.js：${info.error}`);
+    }
+  }
+
   let lastErr = null;
   let canceled = false;
-
   for (const prefix of MIRROR_PREFIXES) {
     if (signal && signal.aborted) {
       canceled = true;

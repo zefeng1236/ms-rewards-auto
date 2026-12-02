@@ -11,6 +11,15 @@ const DEFAULTS = {
   // true  -> 忽略本账户 config.json 里的业务字段，直接用 storage/global-config.json
   // false -> 用本账户自己的覆盖值（在全局值基础上叠加）
   useGlobal: true,
+  // 内部迁移元数据：跨版本只覆盖一次加速配置
+  meta: { lastSeenVersion: "" },
+  // 下载引擎（2026-12-02 用户定）：默认直接用 aria2-next，并发固定 8；
+  // node 仅保留为二进制缺失/哈希不符/启动失败时的故障回退。
+  // ⚠️ 必须与 global-config.js 的 GLOBAL_DEFAULTS.downloader 逐字段对齐。
+  downloader: {
+    engine: "aria2",
+    aria2Connections: 8,
+  },
   // 任务开关
   tasks: {
     sign: true,    // 每日签入
@@ -198,7 +207,7 @@ const DEFAULTS = {
       brand: "Chrome", // UA / Client Hints 声明的品牌：Chrome | Edge | Opera | Vivaldi
       hardwareConcurrency: 0, // CPU 核数；0 = 由拟真种子生成
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
-      mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；也可指定单个节点、auto 自动测速或 direct 直连
+      mirror: "rewards.zefeng.dpdns.org", // 默认自建 GitHub 加速器；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
   },
   // 软件本体更新（0.14.5 起）。

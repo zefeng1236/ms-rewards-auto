@@ -10,6 +10,8 @@
 const path = require("path");
 const fs = require("fs");
 const sp = require("./storage-path");
+const configMigrations = require("./config-migrations");
+const version = require("./version");
 
 // 注意：electron-main.js 必须在 require 本模块之前设好
 // process.env.MS_REWARDS_STORAGE_DIR（打包环境指向 userData），
@@ -19,6 +21,14 @@ const GLOBAL_FILE = sp.globalConfigFile;
 
 // 全局设置的默认值。注意这里不包含 useGlobal —— 那是账户级的标志。
 const GLOBAL_DEFAULTS = {
+  // 内部迁移元数据（不展示在 UI）；lastSeenVersion 用于「跨版本只覆盖一次加速配置」
+  meta: { lastSeenVersion: "" },
+  // 下载引擎：默认 aria2-next，并发固定 8；node 仅作故障回退。
+  // ⚠️ 必须与 src/config.js 的 DEFAULTS.downloader 逐字段对齐。
+  downloader: {
+    engine: "aria2",
+    aria2Connections: 8,
+  },
   tasks: {
     appCheckIn: true,
     sign: true,
@@ -144,7 +154,7 @@ const GLOBAL_DEFAULTS = {
       brand: "Chrome", // UA / Client Hints 声明的品牌：Chrome | Edge | Opera | Vivaldi
       hardwareConcurrency: 0, // CPU 核数；0 = 由拟真种子生成
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
-      mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；也可指定单个节点、auto 自动测速或 direct 直连
+      mirror: "rewards.zefeng.dpdns.org", // 默认自建 GitHub 加速器；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
   },
   /**
@@ -293,7 +303,13 @@ function load() {
   ensureFile();
   try {
     const raw = JSON.parse(fs.readFileSync(GLOBAL_FILE, "utf-8"));
-    cache = migrateNoticeHitokoto(deepMerge(GLOBAL_DEFAULTS, raw));
+    const merged = migrateNoticeHitokoto(deepMerge(GLOBAL_DEFAULTS, raw));
+    const migration = configMigrations.migrateAccelerationConfig(merged, version.baseVersion);
+    cache = migration.config;
+    // 迁移标记必须落盘，否则下次启动还会覆盖用户后来改的加速源。
+    if (migration.changed) {
+      try { fs.writeFileSync(GLOBAL_FILE, JSON.stringify(cache, null, 2), "utf-8"); } catch {}
+    }
   } catch {
     // 文件损坏时退回默认值，不要让整个程序起不来
     cache = JSON.parse(JSON.stringify(GLOBAL_DEFAULTS));
@@ -328,10 +344,11 @@ function get() {
 /** 写入全局设置补丁，返回合并后的完整配置 */
 function set(patch) {
   const merged = migrateNoticeHitokoto(deepMerge(load(), patch || {}));
+  const migration = configMigrations.migrateAccelerationConfig(merged, version.baseVersion);
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
-  fs.writeFileSync(GLOBAL_FILE, JSON.stringify(merged, null, 2), "utf-8");
-  cache = merged;
-  return merged;
+  fs.writeFileSync(GLOBAL_FILE, JSON.stringify(migration.config, null, 2), "utf-8");
+  cache = migration.config;
+  return cache;
 }
 
 /** 丢弃缓存，下次 get() 重新读盘 */

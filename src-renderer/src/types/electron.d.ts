@@ -39,6 +39,7 @@ import type {
   TestUrlResult,
   UpdateDownloadProgress,
   UpdateDownloadResult,
+  UpdateDownloadState,
   VaultResult,
   VaultStatus,
   WipeResult,
@@ -251,6 +252,8 @@ export interface ElectronApi {
    * `readyFile && readyVersion` 都非空。漏传会让每次启动都重下同一个包。
    */
   downloadUpdate(url: string, assetName: string, version: string): Promise<UpdateDownloadResult>;
+  /** 查询当前下载会话快照（弹窗关闭/重开后恢复进度与结果） */
+  getUpdateDownloadState(): Promise<UpdateDownloadState>;
   /** 取消当前更新下载 */
   cancelUpdateDownload(): Promise<{ ok: boolean; error?: string }>;
   /** 运行下载好的安装包（NSIS 会覆盖本体，主进程随后退出应用） */

@@ -98,6 +98,9 @@ jobs:
       - name: 打包 Windows 安装包
         # 用原生 windows-latest：此前在 Linux 上打 NSIS 目标需要 wine，问题较多。
         # 产物名由 package.json 的 artifactName 决定（MS-Rewards-Auto-Setup-${buildVersion}.exe）。
+        # beforePack 会用 GH_TOKEN 查询并同步 aria2-next 最新正式版。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run pack
 
       - name: 上传安装包

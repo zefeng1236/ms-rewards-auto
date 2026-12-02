@@ -2284,8 +2284,8 @@ const wizardSrcFp = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "view
 
 // —— 下载链路 ——
 checkTrue(
-  "环境拟真浏览器走 gh-proxy 多节点镜像链（文档里的 6 个入口都要在），且保留直连兜底",
-  ["gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"]
+  "环境拟真浏览器默认自建加速器 + gh-proxy 多节点镜像链，且保留直连兜底",
+  ["rewards.zefeng.dpdns.org/", "gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"]
     .every((n) => fpSrc.includes(`"https://${n}"`)) &&
     /MIRROR_PREFIXES\s*=\s*\[[^\]]*""\s*,?\s*\]/.test(fpSrc)
 );
@@ -2670,7 +2670,7 @@ checkTrue(
     /function pickConnections\(/.test(fpSrc) &&
     /async function downloadParallel\(/.test(fpSrc) &&
     /function downloadSegment\(/.test(fpSrc) &&
-    /downloadParallel\(raw, prefix, dest, total/.test(fpSrc),
+    /downloadParallel\(raw, effectivePrefix, dest, total/.test(fpSrc),
   "分片下载器缺失 → 下载速度回到单连接水平（181MB 要 4~5 分钟）"
 );
 checkTrue(
@@ -2706,6 +2706,17 @@ checkTrue(
   "换域名后自动放弃优选 IP（只对白名单域名生效）",
   /ip = undefined/.test(fpHttpSrc),
   "302 跳到 release-assets.githubusercontent.com 后仍强用 github.com 的 IP → 第二跳连不上"
+);
+checkTrue(
+  "auto 先普通直连，失败后追加优选 IP 兜底；显式 direct 不用优选 IP；串行 downloadOnce 不绕过 IP",
+  /const IP_DIRECT_FALLBACK = "__msr_preferred_ip_direct__"/.test(fpSrc) &&
+    /return \[\.\.\.await mirrorsByLatency\(\), IP_DIRECT_FALLBACK\]/.test(fpSrc) &&
+    /const preferred = prefix === IP_DIRECT_FALLBACK \|\| mirror === IP_DIRECT/.test(fpSrc) &&
+    /const attemptIp = preferred \? pinnedIp : null/.test(fpSrc) &&
+    /async function downloadOnce\([^)]*, ip\)/.test(fpSrc) &&
+    /httpGet\.get\(url, \{ headers: reqHeaders/.test(fpSrc) &&
+    require(path.join(ROOT, "package.json")).scripts["test:fast-hosts"] === "node scripts/test-fast-hosts.js",
+  "普通直连被优选 IP 替换会绕过本地 hosts 代理；auto 没追加兜底或串行下载绕过 IP → 优选加速无效果"
 );
 checkTrue(
   "状态接口下发 downloading 标志（否则进度条闪一下就消失：界面只认自己点击的那次）",
@@ -2746,10 +2757,10 @@ checkTrue(
 
 // —— 下载镜像源可配置（0.10.1）——
 checkTrue(
-  "镜像源有标识→前缀映射与解析器：auto 走实测排序的全链，指定则只走那一个节点",
+  "镜像源有标识→前缀映射与解析器：auto 走实测排序全链 + 优选 IP 额外兜底，指定则只走那一个节点",
   /const MIRROR_KEYS = \{/.test(fpSrc) &&
     /async function resolveMirrors/.test(fpSrc) &&
-    /return p === null \? await mirrorsByLatency\(\) : \[p\]/.test(fpSrc)
+    /return p === null \? \[\.\.\.await mirrorsByLatency\(\), IP_DIRECT_FALLBACK\] : \[p\]/.test(fpSrc)
 );
 checkTrue(
   "镜像源穿透到下载与探测（downloadAsset / probeTotal 都按配置解析镜像链）",
@@ -2790,9 +2801,9 @@ checkTrue(
     /taskRunning = false;/.test(mainSrcFp)
 );
 checkTrue(
-  "未知或空的镜像标识一律退回自动链（脏配置不能把下载卡死）",
+  "未知或空的镜像标识一律退回自动链（含普通直连 + 优选 IP 额外兜底）",
   /hasOwnProperty\.call\(MIRROR_KEYS, key\)/.test(fpSrc) &&
-    /return await mirrorsByLatency\(\);/.test(fpSrc)
+    /return \[\.\.\.await mirrorsByLatency\(\), IP_DIRECT_FALLBACK\];/.test(fpSrc)
 );
 checkTrue(
   "自动模式按实测延迟排序整条链（含直连 direct），不是写死顺序",
@@ -6751,9 +6762,29 @@ checkTrue(
 );
 checkTrue(
   "迁移函数在 load() 与 set() 都生效（不会只在启动时跑一次）",
-  /cache = migrateNoticeHitokoto\(deepMerge\(GLOBAL_DEFAULTS, raw\)\)/.test(hkGlobalConfigSrc) &&
+  /const merged = migrateNoticeHitokoto\(deepMerge\(GLOBAL_DEFAULTS, raw\)\)/.test(hkGlobalConfigSrc) &&
     /const merged = migrateNoticeHitokoto\(deepMerge\(load\(\), patch/.test(hkGlobalConfigSrc)
 );
+{
+  const migrationSrc = fs.readFileSync(path.join(ROOT, "src", "config-migrations.js"), "utf8");
+  const migrationPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const migrationCfgSrc = fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8");
+  const migrationGcfgSrc = fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8");
+  const migrationMockSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8");
+  const migrationTypesSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8");
+  checkTrue(
+    "加速器升级迁移：跨过 0.17.6 覆盖一次，load/set 双路径 + 元数据四处对齐",
+    /MIRROR_MIGRATION_TARGET = "0\.17\.6"/.test(migrationSrc) &&
+      /MIRROR_MIGRATION_DEFAULT = "rewards\.zefeng\.dpdns\.org"/.test(migrationSrc) &&
+      (hkGlobalConfigSrc.match(/configMigrations\.migrateAccelerationConfig/g) || []).length >= 2 &&
+      /meta:\s*\{\s*lastSeenVersion:\s*""\s*\}/.test(migrationCfgSrc) &&
+      /meta:\s*\{\s*lastSeenVersion:\s*""\s*\}/.test(migrationGcfgSrc) &&
+      /meta:\s*\{\s*lastSeenVersion:\s*""\s*\}/.test(migrationMockSrc) &&
+      /meta\?:\s*\{\s*lastSeenVersion\?:\s*string/.test(migrationTypesSrc) &&
+      migrationPkg.scripts["test:mirror-migration"] === "node scripts/test-mirror-migration.js",
+    "迁移只写进 load 或标记不落盘 → 每次启动覆盖用户设置；元数据缺字段 → 迁移失效"
+  );
+}
 checkTrue(
   "推送开关读 hitokotoInPush（旧名 hitokoto 会当成没传 → 静默变 true）",
   /cfg\.hitokotoInPush === false/.test(notifySrc)
@@ -6991,26 +7022,48 @@ checkTrue("接口链路：类型声明含 getHistory", /getHistory\(id: string/.
 
 // —— 内置下载更新：downloadUpdate 六处同步（缺一处就是「点了下载没反应 / 静默失败」）——
 const appUpdateSrc = fs.readFileSync(path.join(ROOT, "src", "app-update.js"), "utf8");
+checkTrue(
+  "应用更新下载/检查默认先用用户自建加速器 rewards.zefeng.dpdns.org",
+  /const MIRROR_PREFIXES = \[\s*"https:\/\/rewards\.zefeng\.dpdns\.org\/"/.test(appUpdateSrc),
+  "自建加速器没放到应用更新镜像链首位 → 更新包仍走旧节点"
+);
 // ⚠️ 签名必须含 version：主进程靠 payload.version 写 update.readyVersion，
 //漏传则 readyVersion 恒空，而「已下好待装」曾判定readyFile && readyVersion
 //    两者都非空 ⇒ 每次启动都重下同一个 100MB 安装包（用户实测连下三次）。
 checkTrue(
-  "下载链路：preload 暴露 downloadUpdate（含 version 参数）+ 进度订阅",
+  "下载链路：preload 暴露 downloadUpdate（含 version）+ 快照查询 + 进度订阅",
   /downloadUpdate: \(url, assetName, version\)/.test(preloadSrc) &&
-    /version\s*\}\)/.test(preloadSrc) &&
+    /getUpdateDownloadState/.test(preloadSrc) &&
     /onUpdateDownloadProgress/.test(preloadSrc),
-  "漏传 version → readyVersion 恒空 → 每次启动重下同一个安装包"
+  "漏传 version → readyVersion 恒空；漏快照查询 → 弹窗重开无法恢复正在下载"
 );
-checkTrue("下载链路：主进程注册 下载/取消/安装/打开文件夹 四 handler", /ipcMain\.handle\("app:downloadUpdate"/.test(mainSrcHist) && /ipcMain\.handle\("app:cancelUpdateDownload"/.test(mainSrcHist) && /ipcMain\.handle\("app:runUpdateInstaller"/.test(mainSrcHist) && /ipcMain\.handle\("app:revealUpdateFile"/.test(mainSrcHist));
+checkTrue("下载链路：主进程注册 下载/快照/取消/安装/打开文件夹 五 handler", /ipcMain\.handle\("app:downloadUpdate"/.test(mainSrcHist) && /ipcMain\.handle\("app:getUpdateDownloadState"/.test(mainSrcHist) && /ipcMain\.handle\("app:cancelUpdateDownload"/.test(mainSrcHist) && /ipcMain\.handle\("app:runUpdateInstaller"/.test(mainSrcHist) && /ipcMain\.handle\("app:revealUpdateFile"/.test(mainSrcHist));
 checkTrue("下载链路：主进程推送进度事件 update-download-progress", /"update-download-progress"/.test(mainSrcHist));
 checkTrue("下载链路：app-update 提供流式 downloadUpdate（走镜像链 + 空闲看门狗 + 断点续传）", /async function downloadUpdate/.test(appUpdateSrc) && /MIRROR_PREFIXES/.test(appUpdateSrc) && /STALL_IDLE_MS/.test(appUpdateSrc) && /PART_SUFFIX/.test(appUpdateSrc) && /headers\.Range = `bytes=\$\{have\}-`/.test(appUpdateSrc), "下载卡死三件套（空闲超时/断点续传/.part 半成品）任一缺失 → 弱网下下载会挂死或从 0 重来");
-checkTrue("下载链路：web.ts 提供 downloadUpdate（Docker 提示语义）", /downloadUpdate: async/.test(webTsSrc));
-checkTrue("下载链路：mock 提供 downloadUpdate（预览提示语义）", /downloadUpdate: async/.test(mockApiSrc));
+checkTrue("下载链路：web.ts 提供 downloadUpdate + 空闲快照（Docker 提示语义）", /downloadUpdate: async/.test(webTsSrc) && /getUpdateDownloadState: async/.test(webTsSrc));
+checkTrue("下载链路：mock 提供 downloadUpdate + 空闲快照（预览提示语义）", /downloadUpdate: async/.test(mockApiSrc) && /getUpdateDownloadState: async/.test(mockApiSrc));
 checkTrue(
-  "下载链路：类型声明含 downloadUpdate（带 version）与进度",
-  /downloadUpdate\(url: string, assetName: string, version: string\)/.test(dtsSrc) && /UpdateDownloadProgress/.test(dtsSrc),
-  "签名少 version → 编译能过但运行时 readyVersion 为空"
+  "下载链路：类型声明含 downloadUpdate（带 version）+ 快照查询 + 进度",
+  /downloadUpdate\(url: string, assetName: string, version: string\)/.test(dtsSrc) &&
+    /getUpdateDownloadState\(\): Promise<UpdateDownloadState>/.test(dtsSrc) &&
+    /UpdateDownloadProgress/.test(dtsSrc),
+  "签名少 version → 运行时 readyVersion 为空；漏快照类型 → 渲染层无法恢复会话"
 );
+{
+  const updDialogSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "UpdateDialog.tsx"), "utf8");
+  const updStateSrc = fs.readFileSync(path.join(ROOT, "src", "update-download-state.js"), "utf8");
+  const updPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  checkTrue(
+    "更新弹窗重开恢复下载快照；重试 inProgress 接管进度而非误报失败",
+    /getUpdateDownloadState/.test(updDialogSrc) &&
+      /phaseFromUpdateDownloadState/.test(updDialogSrc) &&
+      /r && r\.inProgress/.test(updDialogSrc) &&
+      /inProgress: true/.test(mainSrcHist) &&
+      /reduceUpdateDownloadState/.test(updStateSrc) &&
+      updPkg.scripts["test:update-download-state"] === "node scripts/test-update-download-state.js",
+    "关闭弹窗后下载仍在跑；重开清空本地状态会撞主进程下载锁，重试被当成失败（2026-11-29 用户实测）"
+  );
+}
 
 // —— 「已下好待装」的判定与版本号兜底（2026-10-07 用户实测重复下载）——
 checkTrue(
@@ -7756,9 +7809,10 @@ checkTrue(
   "fast-hosts.js 头注释没改正（用户反馈的关键误解）"
 );
 checkTrue(
-  "下载链路：wantPinned 退化为只看 IP_DIRECT（不再因 auto 链到 direct 就接管）",
-  /const\s+wantPinned\s*=\s*mirror\s*===\s*IP_DIRECT/.test(fpSrcR),
-  "wantPinned 仍带 auto 直连兜底分支（违反用户修正）"
+  "下载链路：普通直连先走系统 DNS，优选 IP 只作为 auto 额外兜底（不绕过本地代理）",
+  /const\s+preferred\s*=\s*prefix\s*===\s*IP_DIRECT_FALLBACK\s*\|\|\s*mirror\s*===\s*IP_DIRECT/.test(fpSrcR) &&
+    /const\s+attemptIp\s*=\s*preferred\s*\?\s*pinnedIp\s*:\s*null/.test(fpSrcR),
+  "auto 的普通直连被优选 IP 替换 → Watt Toolkit / Steam++ 等本地 hosts 代理会被绕过"
 );
 
 // 自适应 4~16 线程：downloadParallel 必须用 pickConnections
@@ -10012,6 +10066,86 @@ checkTrue(
       compatCss2.includes("box-shadow:0 0 0 2px color-mix(in srgb,var(--lg-accent") &&
       compatCss2.includes("@media (forced-colors:active)"),
     "原生 dialog 打开时会自动聚焦第一个可聚焦元素；直角蓝 outline 会常驻且和 10px 圆角面板不协调，高对比模式另给 outline 回退"
+  );
+}
+
+/* ============ 打包前 aria2-next 最新版同步（2026-12-01） ============ */
+{
+  const beforePackSrc2 = fs.readFileSync(path.join(ROOT, "scripts", "beforePack.js"), "utf8");
+  const ensureSrc2 = fs.readFileSync(path.join(ROOT, "scripts", "ensure-aria2-latest.js"), "utf8");
+  const noticesSrc2 = fs.readFileSync(path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "utf8");
+  const ciSrc2 = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const extra2 = (pkgRaw.build && pkgRaw.build.extraResources) || [];
+  checkTrue(
+    "打包前自动同步 aria2-next 最新正式版：beforePack 接线 + GH_TOKEN + 官方哈希校验，且不写死本机代理",
+    /ensureLatest/.test(beforePackSrc2) &&
+      !/127\.0\.0\.1:\d{2,5}|ARIA2_[A-Z_]*PROXY|--all-proxy=/.test(ensureSrc2) &&
+      /--checksum=sha-256=/.test(ensureSrc2) &&
+      /GH_TOKEN:\s*\$\{\{ secrets\.GITHUB_TOKEN \}\}/.test(ciSrc2) &&
+      pkgRaw.scripts["sync:aria2"] === "node scripts/ensure-aria2-latest.js" &&
+      pkgRaw.scripts["test:aria2-latest"] === "node scripts/test-aria2-latest.js" &&
+      extra2.some((e) => e && String(e.from).includes("third_party/aria2-next/win32-x64/aria2-next.exe")) &&
+      noticesSrc2.includes("ARIA2_NEXT_NOTICE_BEGIN") &&
+      noticesSrc2.includes("ARIA2_NEXT_NOTICE_END"),
+    "漏了 beforePack / CI token / 官方哈希 / extraResources / 第三方声明，或把本机代理地址写进了同步脚本 → 打包会用旧版 / 泄露本机环境"
+  );
+}
+
+/* ============ 默认下载引擎：aria2 + 8 并发（2026-12-02） ============ */
+{
+  const cfgSrc3 = fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8");
+  const gcfgSrc3 = fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8");
+  const typesSrc3 = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8");
+  const mockSrc3 = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8");
+  const ensureSrc3 = fs.readFileSync(path.join(ROOT, "scripts", "ensure-aria2-latest.js"), "utf8");
+  checkTrue(
+    "默认下载引擎为 aria2、并发 8，四处配置对齐且同步脚本不写死本机代理",
+    /downloader:\s*\{[^}]*engine:\s*"aria2"[^}]*aria2Connections:\s*8/s.test(cfgSrc3) &&
+      /downloader:\s*\{[^}]*engine:\s*"aria2"[^}]*aria2Connections:\s*8/s.test(gcfgSrc3) &&
+      /downloader\?:\s*\{/.test(typesSrc3) &&
+      /aria2Connections\?:\s*number/.test(typesSrc3) &&
+      /downloader:\s*\{\s*engine:\s*"aria2",\s*aria2Connections:\s*8\s*\}/.test(mockSrc3) &&
+      !/127\.0\.0\.1:\d{2,5}|ARIA2_[A-Z_]*PROXY|--all-proxy=/.test(ensureSrc3) &&
+      pkgRaw.scripts["test:aria2-default"] === "node scripts/test-aria2-default.js",
+    "默认不是 aria2/8，或把本机代理地址写进项目 → 用户决定被改歪 / 泄露本机环境"
+  );
+}
+
+/* ============ aria2 运行时接线（2026-12-02）：防止「死配置」回归 ============ */
+{
+  const modSrc4 = fs.readFileSync(path.join(ROOT, "src", "aria2-downloader.js"), "utf8");
+  const auSrc4 = fs.readFileSync(path.join(ROOT, "src", "app-update.js"), "utf8");
+  const emSrc4 = fs.readFileSync(path.join(ROOT, "src", "electron-main.js"), "utf8");
+  const fpSrc4 = fs.readFileSync(path.join(ROOT, "src", "fingerprint-browser.js"), "utf8");
+  checkTrue(
+    "aria2 二进制必须被真正调用：两条下载链分派 + 主进程传参 + 故障回退 + 公共校验不旁路",
+    /require\("\.\/aria2-downloader"\)/.test(auSrc4) &&
+      /require\("\.\/aria2-downloader"\)/.test(fpSrc4) &&
+      /aria2\.downloadWithAria2\(/.test(auSrc4) &&
+      /aria2\.downloadWithAria2\(/.test(fpSrc4) &&
+      /dlCfg\.engine/.test(emSrc4) &&
+      /dlCfg\.aria2Connections/.test(emSrc4) &&
+      /expectedSha256: trustedSha/.test(emSrc4) &&
+      /engine !== "node"/.test(auSrc4) &&
+      /回退 Node\.js/.test(auSrc4) &&
+      /if \(!r\)/.test(fpSrc4) &&
+      /headOk = got === 2 && head\[0\] === 0x4d && head\[1\] === 0x5a/.test(auSrc4) &&
+      /if \(!headOk\)/.test(auSrc4) &&
+      /return \{ file: dest, size, total \}/.test(fpSrc4) &&
+      pkgRaw.scripts["test:aria2-runtime"] === "node scripts/test-aria2-runtime.js",
+    "engine=aria2 又变回死配置：安装包白胖 18MB、背 GPLv2 义务，下载却仍走 Node.js，弱网收益为 0"
+  );
+  checkTrue(
+    "aria2 子进程安全：哈希校验 + shell:false + 取消 kill + 回退清场，且不含本机代理字面量",
+    /SHA256_RE\.test\(expected\)/.test(modSrc4) &&
+      /shell: false/.test(modSrc4) &&
+      /windowsHide: true/.test(modSrc4) &&
+      /child\.kill\("SIGTERM"\)/.test(modSrc4) &&
+      /cleanEnv\(\)/.test(modSrc4) &&
+      /partFile \+ "\.aria2"/.test(auSrc4) &&
+      /dest \+ "\.aria2"/.test(fpSrc4) &&
+      !/127\.0\.0\.1:\d{2,5}|7897|ARIA2_[A-Z_]*PROXY|--all-proxy=/.test(modSrc4),
+    "外部二进制未校验/用 shell 启动/取消留孤儿，或把调试代理写进交付代码 → 供应链与兼容性风险"
   );
 }
 

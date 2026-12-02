@@ -5,6 +5,7 @@ import { CloseButton } from "./CloseButton";
 import { api } from "../api/ipc";
 import { renderNotes } from "../utils/releaseNotes";
 import { DISPLAY_VERSION } from "../version";
+import { phaseFromUpdateDownloadState } from "../utils/updateDownload";
 import type { CheckAppUpdateResult, UpdateDownloadProgress, UpdateDownloadResult } from "../types";
 
 /**
@@ -79,7 +80,8 @@ export function UpdateDialog({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  // 每次打开都重新查一遍：先转圈（检查中态），拿到结果再切结果态
+  // 每次打开先恢复主进程下载快照：关闭弹窗不会停止下载，重开必须回到同一会话。
+  // 检查更新仍并行执行以补齐 info；它只能在「checking」时改 phase，不能覆盖下载/完成/错误态。
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -88,17 +90,30 @@ export function UpdateDialog({
     setDlProgress(null);
     setDlResult(null);
     setDlError(null);
+    Promise.resolve(api.getUpdateDownloadState?.())
+      .then((st) => {
+        if (!alive) return;
+        const restored = phaseFromUpdateDownloadState(st);
+        if (!restored) return;
+        setDlProgress(st?.progress || null);
+        setDlResult(st?.result || null);
+        setDlError(st?.error || null);
+        setPhase(restored);
+      })
+      .catch(() => {
+        /* 旧主进程/Web 预览没有快照通道时按正常检查流程走 */
+      });
     api
       .checkAppUpdate()
       .then((r) => {
         if (!alive) return;
         setInfo(r || null);
-        setPhase("result");
+        setPhase((p) => (p === "checking" ? "result" : p));
       })
       .catch(() => {
         if (!alive) return;
         setInfo({ ok: false, updateAvailable: false, currentVersion: runtimeVer, latestVersion: "", downloadUrl: "", assetName: "", pageUrl: "", releaseNotes: "", publishedAt: "", error: "网络异常，无法连接更新服务器" });
-        setPhase("result");
+        setPhase((p) => (p === "checking" ? "result" : p));
       });
     return () => {
       alive = false;
@@ -123,6 +138,11 @@ export function UpdateDialog({
       if (r && r.ok) {
         setDlResult(r);
         setPhase("downloaded");
+      } else if (r && r.inProgress) {
+        // 已有下载在跑：重试/重复点击时接管主进程进度，不再误报「下载失败」
+        setDlProgress(r.progress || null);
+        setDlError(null);
+        setPhase("downloading");
       } else if (r && r.canceled) {
         // 用户取消：回到「有更新」结果态
         setPhase("result");

@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.17.5",
+  "version": "0.17.6",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -35,12 +35,19 @@
     "test:desktop-log-context": "node scripts/test-desktop-log-context.js",
     "test:desktop-idle-ui": "node scripts/test-desktop-idle-ui.js",
     "test:desktop-config": "node scripts/test-desktop-config.js",
+    "test:update-download-state": "node scripts/test-update-download-state.js",
+    "test:fast-hosts": "node scripts/test-fast-hosts.js",
+    "test:mirror-migration": "node scripts/test-mirror-migration.js",
     "test:force-run": "node scripts/test-force-run.js",
     "test:keep-alive": "node scripts/test-keep-alive.js",
     "test:mobile-quota": "node scripts/test-mobile-quota.js",
     "verify:pack": "node scripts/verify-pack.js",
     "verify:release": "node scripts/verify-release.js",
     "verify:release:selftest": "node scripts/verify-release-selftest.js",
+    "sync:aria2": "node scripts/ensure-aria2-latest.js",
+    "test:aria2-latest": "node scripts/test-aria2-latest.js",
+    "test:aria2-default": "node scripts/test-aria2-default.js",
+    "test:aria2-runtime": "node scripts/test-aria2-runtime.js",
     "bump": "node scripts/bump-version.js",
     "clean:assets": "node scripts/clean-assets.js"
   },
@@ -66,11 +73,14 @@
   },
   "overrides": {
     "follow-redirects": "1.16.2",
+    "cross-spawn": "7.1.0",
+    "tar": "8.0.2",
+    "ws": "8.23.0",
     "app-builder-lib": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.8"
     },
     "@electron/universal": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.8"
     },
     "glob": {
       "minimatch": "3.1.5"
@@ -111,6 +121,30 @@
       {
         "from": "build/default-wallpaper.jpg",
         "to": "default-wallpaper.jpg"
+      },
+      {
+        "from": "third_party/aria2-next/win32-x64/aria2-next.exe",
+        "to": "tools/aria2-next/aria2-next.exe"
+      },
+      {
+        "from": "third_party/aria2-next/COPYING",
+        "to": "tools/aria2-next/COPYING"
+      },
+      {
+        "from": "third_party/aria2-next/checksums.sha256",
+        "to": "tools/aria2-next/checksums.sha256"
+      },
+      {
+        "from": "third_party/aria2-next/metadata.json",
+        "to": "tools/aria2-next/metadata.json"
+      },
+      {
+        "from": "third_party/aria2-next/SOURCE_URL.txt",
+        "to": "tools/aria2-next/SOURCE_URL.txt"
+      },
+      {
+        "from": "third_party/aria2-next/NOTICE.md",
+        "to": "tools/aria2-next/NOTICE.md"
       }
     ],
     "asarUnpack": [

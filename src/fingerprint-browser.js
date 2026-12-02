@@ -41,6 +41,7 @@ const sp = require("./storage-path");
 const audit = require("./security-audit");
 const httpGet = require("./http-get");
 const fastHosts = require("./fast-hosts");
+const aria2 = require("./aria2-downloader");
 
 /**
  * ============================================================================
@@ -163,8 +164,9 @@ const PINNED_VERSION = ENGINES[DEFAULT_ENGINE].version;
 /**
  * 镜像前缀链：按顺序尝试，"" 表示直连。
  *
- * 都是 gh-proxy 官方文档里的多 CDN 节点（同一家服务的不同入口，用法一样：
- * 把原始 URL 整个拼在后面）。顺序按 2026-09-21 实测吞吐排的（8MB 采样）：
+ * 都是 GitHub 加速入口（同一用法：把原始 URL 整个拼在后面）。
+ * 首选用户自建 rewards.zefeng.dpdns.org；其后是 gh-proxy 官方文档里的多 CDN 节点。
+ * gh-proxy 顺序按 2026-09-21 实测吞吐排（8MB 采样）：
  *   gh-proxy.com 6.26 MB/s > v4.gh-proxy.org 1.68（官方标「推荐」）
  *   > cdn.gh-proxy.org 0.99（Fastly）> gh-proxy.org 0.24
  *   > axisnow 0.03 > v6（IPv6 线路，本机没测出数据，留给 v6 网络的用户）
@@ -173,6 +175,7 @@ const PINNED_VERSION = ENGINES[DEFAULT_ENGINE].version;
  * 「同分/全部测不到时」的先后。真正的保障始终是失败自动换下一个 + 空闲超时 + 两轮重试。
  */
 const MIRROR_PREFIXES = [
+  "https://rewards.zefeng.dpdns.org/",
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",
   "https://cdn.gh-proxy.org/",
@@ -192,6 +195,7 @@ const MIRROR_PREFIXES = [
  */
 const MIRROR_KEYS = {
   auto: null,
+  "rewards.zefeng.dpdns.org": "https://rewards.zefeng.dpdns.org/",
   "cdn.gh-proxy.org": "https://cdn.gh-proxy.org/",
   "gh-proxy.com": "https://gh-proxy.com/",
   "v4.gh-proxy.org": "https://v4.gh-proxy.org/",
@@ -211,10 +215,13 @@ const MIRROR_KEYS = {
  * 所以由 resolveMirrors 单独识别，downloadAsset 再按标识决定要不要取优选 IP。
  */
 const IP_DIRECT = "ip-direct";
+/** auto 链的额外兜底标记：普通直连失败后，再用优选 IP 直连一次（不替换系统 DNS 直连） */
+const IP_DIRECT_FALLBACK = "__msr_preferred_ip_direct__";
 
 /** 供界面下拉展示的镜像源选项（顺序即自动链的尝试顺序） */
 const MIRROR_OPTIONS = [
-  { value: "auto", label: "自动（测速选最快 · 推荐）" },
+  { value: "auto", label: "自动（测速选最快 · 失败兜底优选 IP）" },
+  { value: "rewards.zefeng.dpdns.org", label: "rewards.zefeng.dpdns.org（自建 · 默认）" },
   { value: IP_DIRECT, label: "优选 IP 直连（绕 hosts 阻断 + 16 线程）" },
   { value: "cdn.gh-proxy.org", label: "cdn.gh-proxy.org（Fastly）" },
   { value: "gh-proxy.com", label: "gh-proxy.com" },
@@ -228,13 +235,13 @@ const MIRROR_OPTIONS = [
 /**
  * 默认镜像源：配置缺失/为空/写了未知值时都退回它。
  *
- * = "cdn.gh-proxy.org"。用户实测该节点在多数国内电脑上速度更快、延迟更低；
- * 仍保留 auto 选项用于按延迟自动排序，并在下载失败时沿镜像链回落。
+ * = "rewards.zefeng.dpdns.org"。用户自建 GitHub 加速器，白名单覆盖本项目与 Chromix Releases；
+ * auto 仍保留按延迟排序与优选 IP 兜底。
  *
  * ⚠️ 改这个值必须同步 src/config.js 与 src/global-config.js 的
  * browser.fingerprint.mirror 默认值（selfcheck 有跨文件一致性守卫）。
  */
-const DEFAULT_MIRROR = "cdn.gh-proxy.org";
+const DEFAULT_MIRROR = "rewards.zefeng.dpdns.org";
 
 /**
  * 各镜像节点的连通延迟（毫秒）。
@@ -335,9 +342,15 @@ async function resolveMirrors(mirror) {
   if (key === IP_DIRECT) return [""];
   if (key && Object.prototype.hasOwnProperty.call(MIRROR_KEYS, key)) {
     const p = MIRROR_KEYS[key];
-    return p === null ? await mirrorsByLatency() : [p];
+    return p === null ? [...await mirrorsByLatency(), IP_DIRECT_FALLBACK] : [p];
   }
-  return await mirrorsByLatency();
+  return [...await mirrorsByLatency(), IP_DIRECT_FALLBACK];
+}
+
+/** auto/未知档追加了优选 IP 兜底；显式 direct 仍保持系统 DNS（可能是本地代理） */
+function shouldUsePreferredIp(mirror, mirrors) {
+  const key = String(mirror == null ? "" : mirror).trim();
+  return key === IP_DIRECT || (key !== "direct" && Array.isArray(mirrors) && mirrors.includes(IP_DIRECT_FALLBACK));
 }
 
 /** 低于这个字节数视为「镜像返回了错误页」而不是真文件 */
@@ -928,7 +941,9 @@ async function probeTotal(rawUrl, version, mirror) {
   // ⚠️ github.com 与 api.github.com 是**两台不同的机器**（实测 .166 / .168），
   // 必须按域名分别取 IP：用错会拿到 403，表现为探测静默失败。
   let ipMap = null;
-  if (mirror === IP_DIRECT || (mirror !== "direct" && mirrors.length === 1 && mirrors[0] === "")) {
+  // 显式 ip-direct，或 auto 链末尾的优选 IP 兜底才取优选 IP。
+  // 普通直连（空前缀）仍先走系统 DNS，避免绕过 Watt Toolkit 等本地代理。
+  if (shouldUsePreferredIp(mirror, mirrors)) {
     try {
       const [ghIp, apiIp] = await Promise.all([fastHosts.githubIp(), fastHosts.apiGithubIp()]);
       if (ghIp || apiIp) {
@@ -942,9 +957,9 @@ async function probeTotal(rawUrl, version, mirror) {
   }
   /** 发探测请求：直连+有优选 IP 时走 http-get（能固定解析），否则用 fetch。
    *  两者返回同形响应（有 ok / json / headers.get），上层无需分支。 */
-  const probeFetch = async (url, opts) => {
+  const probeFetch = async (url, opts, usePinned) => {
     const isDirect = /^https:\/\/(github\.com|api\.github\.com)\//.test(url);
-    if (ipMap && isDirect) {
+    if (usePinned && ipMap && isDirect) {
       try {
         return await httpGet.get(url, {
           method: (opts && opts.method) || "GET",
@@ -966,10 +981,11 @@ async function probeTotal(rawUrl, version, mirror) {
   // ① HEAD：直连 GitHub 会如实返回 content-length；经 gh-proxy 时拿不到（实测为 null）
   const headTotal = async () => {
     for (const prefix of mirrors) {
-      const res = await probeFetch(prefix + rawUrl, {
+      const preferred = prefix === IP_DIRECT_FALLBACK || mirror === IP_DIRECT;
+      const res = await probeFetch(preferred ? rawUrl : prefix + rawUrl, {
         method: "HEAD",
         signal: AbortSignal.timeout(8000),
-      });
+      }, preferred);
       if (!res || !res.ok) continue;
       const n = parseInt(res.headers.get("content-length") || "0", 10);
       // 必须 >= MIN_ASSET_BYTES 才信：环境拟真浏览器包至少 181MB，镜像对 HEAD返回
@@ -989,10 +1005,11 @@ async function probeTotal(rawUrl, version, mirror) {
     const cur = ENGINES[CURRENT_ENGINE];
     const api = `https://api.github.com/repos/${cur.repo}/releases/tags/${cur.tag(version || cur.version)}`;
     for (const prefix of mirrors) {
-      const res = await probeFetch(prefix + api, {
+      const preferred = prefix === IP_DIRECT_FALLBACK || mirror === IP_DIRECT;
+      const res = await probeFetch(preferred ? api : prefix + api, {
         headers: { Accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(10000),
-      });
+      }, preferred);
       if (!res || !res.ok) continue;
       const j = await res.json();
       const hit = (j.assets || []).find((x) => x.name === asset);
@@ -1037,7 +1054,7 @@ function throwIfAborted(signal) {
   }
 }
 
-async function downloadOnce(url, dest, onProgress, knownTotal, allowResume, signal) {
+async function downloadOnce(url, dest, onProgress, knownTotal, allowResume, signal, ip) {
   throwIfAborted(signal);
   let start = 0;
   if (allowResume !== false) {
@@ -1059,9 +1076,15 @@ async function downloadOnce(url, dest, onProgress, knownTotal, allowResume, sign
     else signal.addEventListener("abort", onAbort, { once: true });
   }
   const headerTimer = setTimeout(() => ac.abort(), HEADER_TIMEOUT_MS);
+  // 有优选 IP 时走 httpGet（固定解析 + 手动跟 302）；否则保持原生 fetch。
+  // 元数据探测失败、total=0 的串行下载也不能绕过优选 IP。
+  const request = (reqSignal, reqHeaders = headers) =>
+    ip
+      ? httpGet.get(url, { headers: reqHeaders, signal: reqSignal, timeoutMs: HEADER_TIMEOUT_MS, ip })
+      : fetch(url, { headers: reqHeaders, redirect: "follow", signal: reqSignal });
   let res;
   try {
-    res = await fetch(url, { headers, redirect: "follow", signal: ac.signal });
+    res = await request(ac.signal);
   } catch (e) {
     throwIfAborted(signal);
     throw e;
@@ -1077,7 +1100,7 @@ async function downloadOnce(url, dest, onProgress, knownTotal, allowResume, sign
     } catch {}
     start = 0;
     throwIfAborted(signal);
-    const again = await fetch(url, { redirect: "follow", signal });
+    const again = await request(signal, {});
     return pipeTo(again, dest, 0, onProgress, knownTotal, signal);
   }
   if (res.status !== 200 && res.status !== 206) {
@@ -1516,7 +1539,28 @@ async function downloadParallel(rawUrl, prefix, dest, total, onProgress, signal,
     err.integrity = true;
     throw err;
   }
-  return { file: dest, size };
+  // 带上 total：downloadAsset 用 r.total 做「长度双校验」，
+  // 之前只返回 { file, size } 时那个判断恒为 false，等于没校验。
+  return { file: dest, size, total };
+}
+
+/**
+ * 读取下载引擎设置。延迟 require 是为了不改动本模块的初始化顺序
+ * （global-config 依赖 storage-path，需要 electron-main 先设好存储目录环境变量）。
+ * 读不到就用用户定的缺省：aria2-next + 8 连接；任何异常都退回同一缺省，
+ * 绝不因为配置读取失败让内核下载整条链路崩掉。
+ */
+function downloaderSettings() {
+  try {
+    const cfg = require("./global-config").get() || {};
+    const d = cfg.downloader || {};
+    return {
+      engine: d.engine || "aria2",
+      connections: Number(d.aria2Connections) > 0 ? Number(d.aria2Connections) : aria2.DEFAULT_CONNECTIONS,
+    };
+  } catch {
+    return { engine: "aria2", connections: aria2.DEFAULT_CONNECTIONS };
+  }
 }
 
 /**
@@ -1548,12 +1592,9 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
     logger.info(`环境拟真浏览器官方 sha256 = ${meta.sha256}（Releases API digest）`);
   }
 
-  // hosts 优选 IP：只在用户**显式**选了 ip-direct 时才接管解析。
-  // 不要因为 hosts 看着像 127.0.0.1 就自动接管 —— 那个地址很可能是 Watt Toolkit /
-  // Steam++ 等加速器的本地代理监听端口，绕过它等于把本来能用的链路掐断。
-  // 真正"连不通"的判定应该走真实 HTTP 探测（gh-proxy 失败 ⇒ 链已穷尽 ⇒ 让用户
-  // 自己来 ip-direct 档重试），不要替用户做"看 hosts 接管解析"的预判。
-  const wantPinned = mirror === IP_DIRECT;
+  // hosts 优选 IP：显式 ip-direct，或 auto/未知档的直连兜底（空前缀）时接管解析。
+  // 显式 direct 仍走系统 DNS，不能绕过 Watt Toolkit / Steam++ 等本地 hosts 代理。
+  const wantPinned = shouldUsePreferredIp(mirror, mirrors);
   let pinnedIp = null;
   if (wantPinned) {
     try {
@@ -1565,6 +1606,15 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
     }
   }
 
+  // 下载引擎：默认 aria2-next + 8 连接。二进制经哈希校验可用才启用，
+  // 否则整轮都走原来的 Node.js 分片/串行下载，不影响老行为。
+  const dl = downloaderSettings();
+  const aInfo = await aria2.getAria2Info();
+  if (dl.engine !== "node") {
+    if (aInfo.ok) logger.info(`环境拟真浏览器下载引擎：aria2-next ${aInfo.version}，${dl.connections} 连接`);
+    else logger.warn(`aria2-next 不可用，回退 Node.js 下载：${aInfo.error}`);
+  }
+
   let lastErr = null;
   // 两轮：第一轮允许续传（省带宽）；一轮下来全挂过就清掉分片从头再来一次，
   // 排除「分片不可信 / 连接僵死」这类只在续传路径上出现的问题。
@@ -1573,6 +1623,10 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
     if (!allowResume) {
       try {
         fs.rmSync(dest, { force: true });
+      } catch {}
+      // aria2 的控制文件也要清：留着会让下一轮拿上一轮的空洞文件去「续传」
+      try {
+        fs.rmSync(dest + ".aria2", { force: true });
       } catch {}
       // 分片文件同样清掉：残留分片来自别的轮次/别的源，混用会拼出坏文件
       for (const f of listParts(dest)) {
@@ -1583,20 +1637,66 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
     }
     for (const prefix of mirrors) {
       throwIfAborted(signal);
-      const label = prefix ? prefix.replace(/\/$/, "") : "直连";
+      const preferred = prefix === IP_DIRECT_FALLBACK || mirror === IP_DIRECT;
+      const effectivePrefix = preferred ? "" : prefix;
+      const label = preferred
+        ? (pinnedIp ? "优选 IP 直连" : "优选 IP 不可用（系统 DNS）")
+        : (effectivePrefix ? effectivePrefix.replace(/\/$/, "") : "直连（系统 DNS）");
+      const attemptIp = preferred ? pinnedIp : null;
       try {
         if (onProgress) onProgress({ stage: "fingerprint/download", message: `下载源: ${label}`, pct: 0 });
         // 分片并发：能探到总长就用（实测16 线程能把直连从 0.63 拉到 5.5 MiB/s）。
         // 探不到总长就没法切分，老老实实退回串行。
         let r;
-        if (total > 0) {
-          r = await downloadParallel(raw, prefix, dest, total, (p) =>
-            onProgress({ ...p, mirror: label })
-          , signal, prefix === "" ? pinnedIp : null);
-        } else {
-          r = await downloadOnce(prefix + raw, dest, (p) =>
-            onProgress({ ...p, stage: "fingerprint/download", mirror: label })
-          , total, allowResume, signal);
+        if (dl.engine !== "node" && aInfo.ok) {
+          const ar = await aria2.downloadWithAria2({
+            url: effectivePrefix + raw,
+            destFile: dest,
+            signal,
+            connections: dl.connections,
+            expectedSha256: meta.sha256 || "",
+            total,
+            onProgress: (p) => {
+              if (!onProgress) return;
+              onProgress({
+                ...p,
+                stage: "fingerprint/download",
+                mirror: label,
+                message: `aria2-next ${p.connections} 连接  ${fmtSize(p.loaded)} / ${fmtSize(p.total || total)}` +
+                  (p.speed ? `  ${fmtSize(p.speed)}/s` : ""),
+              });
+            },
+          });
+          if (ar.canceled) {
+            const e = new Error("下载已取消");
+            e.canceled = true;
+            throw e;
+          }
+          if (ar.ok) {
+            r = { total, size: ar.bytes, engine: "aria2" };
+          } else {
+            logger.warn(`aria2-next 下载失败（${label}）：${ar.error}；本轮换回 Node.js 下载`);
+            // aria2 多连接会先写高偏移，文件体积可能已等于总长但中间有空洞。
+            // 留给 Node.js 的 Range 续传会拼出坏文件，必须整体清掉。
+            for (const f of [dest, dest + ".aria2"]) {
+              try {
+                fs.rmSync(f, { force: true });
+              } catch {}
+            }
+          }
+        }
+        if (!r) {
+          // 分片并发：能探到总长就用（实测16 线程能把直连从 0.63 拉到 5.5 MiB/s）。
+          // 探不到总长就没法切分，老老实实退回串行。
+          if (total > 0) {
+            r = await downloadParallel(raw, effectivePrefix, dest, total, (p) =>
+              onProgress({ ...p, mirror: label })
+            , signal, attemptIp);
+          } else {
+            r = await downloadOnce(effectivePrefix + raw, dest, (p) =>
+              onProgress({ ...p, stage: "fingerprint/download", mirror: label })
+            , total, allowResume, signal, attemptIp);
+          }
         }
         const size = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
         // 镜像出错时常常是 200 + 一个 HTML 错误页，按体积与长度双校验拦掉
@@ -2344,6 +2444,7 @@ module.exports = {
   },
   PINNED_VERSION,
   MIRROR_PREFIXES,
+  IP_DIRECT_FALLBACK,
   platformName,
   assetName,
   releaseUrl,
@@ -2361,6 +2462,7 @@ module.exports = {
   latestVersion,
   checkUpdate,
   buildArgs,
+  shouldUsePreferredIp,
   // 打桩/诊断用
   downloadOnce,
   downloadParallel,

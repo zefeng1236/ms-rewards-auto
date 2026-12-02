@@ -25,7 +25,7 @@ const FALLBACK: FpCfg = {
   brand: "Chrome",
   hardwareConcurrency: 0,
   platform: "windows",
-  mirror: "cdn.gh-proxy.org",
+  mirror: "rewards.zefeng.dpdns.org",
 };
 
 const BRAND_OPTIONS = [
@@ -579,7 +579,7 @@ export function FingerprintBrowserPanel() {
                 </>
               ) : (
                 <>
-                  下载走 gh-proxy 镜像链（国内直连 GitHub Releases 通常不可达），支持断点续传；
+                  下载默认走自建加速器 rewards.zefeng.dpdns.org，支持断点续传；
                   失败会自动换镜像并回落直连；下载完成后比对上游官方 sha256 校验完整性，不通过就换源重下。
                 </>
               )}

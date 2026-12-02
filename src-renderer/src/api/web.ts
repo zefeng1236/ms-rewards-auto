@@ -497,6 +497,7 @@ export function createWebApi(): ElectronApi {
     checkAppUpdate: () => rpc<CheckAppUpdateResult>("checkAppUpdate"),
     // Web/Docker 版无桌面安装包，更新走 `docker compose pull` 重建镜像，这里返回明确语义
     downloadUpdate: async () => ({ ok: false, error: "Web 版请通过 docker compose pull 更新镜像" }),
+    getUpdateDownloadState: async () => ({ active: false, progress: null, result: null, error: null }),
     cancelUpdateDownload: async () => ({ ok: true }),
     runUpdateInstaller: async () => ({ ok: false, error: "Web 版无桌面安装包" }),
     revealUpdateFile: async () => ({ ok: false, error: "Web 版无桌面安装包" }),

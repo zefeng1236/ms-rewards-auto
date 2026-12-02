@@ -15,8 +15,13 @@
  * 递增小版本号时只需改顶层那一个数字。
  */
 const path = require("path");
+const { ensureLatest } = require("./ensure-aria2-latest");
 
 module.exports = async function beforePack(context) {
+  // 每次打 Windows 包都检查 aria2-next 官方最新正式版；网络/校验失败直接中止，不允许静默用旧版。
+  if (context.electronPlatformName === "win32") {
+    await ensureLatest();
+  }
   const pkg = require(path.join(context.packager.projectDir, "package.json"));
   const buildNumber = String(pkg.buildNumber == null ? "" : pkg.buildNumber).trim();
   if (!/^\d+$/.test(buildNumber)) {

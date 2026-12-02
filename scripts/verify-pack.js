@@ -10,6 +10,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 // @electron/asar 由 electron-builder 传递提供（app-builder-lib 的依赖），
 // npm 扁平安装后就在 node_modules 顶层 —— 故意不写进 devDependencies：
 // 一旦加了却没同步 package-lock.json，CI 的 `npm ci` 会直接 EUSAGE 失败
@@ -27,16 +28,45 @@ const expectedName = String(pkg.buildNumber) === "0" ? `MS-Rewards-Auto-Setup-${
 const exePath = path.join("dist", expectedName);
 
 const asarPath = "dist/win-unpacked/resources/app.asar";
-const listed = asar.listPackage(asarPath);
-const has = (name) => listed.some((p) => p.split(/[\\/]/).pop() === name);
+const useSrc = process.env.VERIFY_PACK_SRC === "1";
+const listed = useSrc ? [] : asar.listPackage(asarPath);
+const has = (name) =>
+  useSrc
+    ? fs.existsSync(path.join(process.cwd(), "gui-react", "assets", name))
+    : listed.some((p) => p.split(/[\\/]/).pop() === name);
 
 // 被核对的内容根目录。默认解包 app.asar；
 // 设 VERIFY_PACK_SRC=1 时直接读工作区源码树 —— 用途是「反例验证」：
 // app.asar 无法可靠重打包（extractAll 出来的空目录会让 asar 的 lstat 遍历报错），
 // 所以反例脚本靠这个开关在源码上注入缺陷来验证断言，而不是去伪造 asar。
-const useSrc = process.env.VERIFY_PACK_SRC === "1";
 const outDir = useSrc ? process.cwd() : fs.mkdtempSync(path.join(os.tmpdir(), "asar-verify-"));
 if (!useSrc) asar.extractAll(asarPath, outDir);
+
+const aria2ResDir = useSrc
+  ? path.join(process.cwd(), "third_party", "aria2-next")
+  : path.join("dist", "win-unpacked", "resources", "tools", "aria2-next");
+const aria2ExePath = useSrc
+  ? path.join(aria2ResDir, "win32-x64", "aria2-next.exe")
+  : path.join(aria2ResDir, "aria2-next.exe");
+const aria2MetaPath = path.join(aria2ResDir, "metadata.json");
+const aria2Meta = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(aria2MetaPath, "utf8"));
+  } catch {
+    return {};
+  }
+})();
+const aria2ExpectedSha = String(aria2Meta.sha256 || "");
+const aria2ActualSha = (() => {
+  if (!fs.existsSync(aria2ExePath)) return "";
+  const h = crypto.createHash("sha256");
+  h.update(fs.readFileSync(aria2ExePath));
+  return h.digest("hex");
+})();
+const noticesPath = useSrc
+  ? path.join(process.cwd(), "THIRD_PARTY_NOTICES.md")
+  : path.join(outDir, "THIRD_PARTY_NOTICES.md");
+const noticesSrc = fs.existsSync(noticesPath) ? fs.readFileSync(noticesPath, "utf8") : "";
 
 /**
  * ⚠️ 资源索引必须来自「被核对的那一侧」：校验 asar 就读包内 index.html。
@@ -189,7 +219,7 @@ jsHasHaloSelector:
       (/PINNED_VERSION\s*=\s*"\d+\.\d+\.\d+\.\d+"/.test(t) ||
         (/PINNED_VERSION\s*=\s*ENGINES\[/.test(t) &&
           /const ENGINES\s*=\s*\{[\s\S]*?chromix[\s\S]*?\};/.test(t))) &&
-      ["gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"].every((n) =>
+      ["rewards.zefeng.dpdns.org/", "gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"].every((n) =>
         t.includes(`"https://${n}"`)
       ) &&
       t.includes("IDLE_TIMEOUT_MS") &&
@@ -265,7 +295,9 @@ jsHasHaloSelector:
   jsHasLoginDoneSentinel: false /* 已被 asar 断言替代，保留键以免汇总行错位 */,
   // 版本号方案：包内 package.json 必须带 buildNumber，且 asar 里要有 version.js
   asarPkgBuildNumber: pkgInAsar.buildNumber,
-  asarHasVersionModule: listed.some((p) => p.replace(/\\/g, "/").endsWith("/src/version.js")),
+  asarHasVersionModule: useSrc
+    ? fs.existsSync(path.join(outDir, "src", "version.js"))
+    : listed.some((p) => p.replace(/\\/g, "/").endsWith("/src/version.js")),
   // 真·运行时口径：直接 require 包内的 src/version.js，看它读包内 package.json
   // 能不能算出四段版本 —— 这正是窗口标题走的那条路径。
   packedDisplayVersion: (() => {
@@ -279,6 +311,11 @@ jsHasHaloSelector:
   // THIRD_PARTY_NOTICES，本项目补齐 LICENSE + THIRD_PARTY_NOTICES.md 并打进 asar）
   asarHasLicense: fs.existsSync(path.join(outDir, "LICENSE")),
   asarHasNotices: fs.existsSync(path.join(outDir, "THIRD_PARTY_NOTICES.md")),
+  aria2BinaryExists: fs.existsSync(aria2ExePath),
+  aria2ShaMatches: !!aria2ExpectedSha && aria2ActualSha === aria2ExpectedSha,
+  aria2MetadataHasVersion: !!aria2Meta.tag && !!aria2Meta.version,
+  aria2CopyingExists: fs.existsSync(path.join(aria2ResDir, "COPYING")),
+  aria2NoticesHasVersion: !!aria2Meta.version && noticesSrc.includes(`### aria2-next — ${aria2Meta.version}`),
   asarLicenseIsMit: (() => {
     const p = path.join(outDir, "LICENSE");
     if (!fs.existsSync(p)) return false;
@@ -456,6 +493,11 @@ const checks = {
   packedDisplayVersion4Seg: result.packedDisplayVersion === (String(pkg.buildNumber) === "0" ? String(pkg.version) : `${pkg.version}.${pkg.buildNumber}`),
   asarHasLicense: result.asarHasLicense,
   asarHasNotices: result.asarHasNotices,
+  aria2BinaryExists: result.aria2BinaryExists,
+  aria2ShaMatches: result.aria2ShaMatches,
+  aria2MetadataHasVersion: result.aria2MetadataHasVersion,
+  aria2CopyingExists: result.aria2CopyingExists,
+  aria2NoticesHasVersion: result.aria2NoticesHasVersion,
   asarLicenseIsMit: result.asarLicenseIsMit,
   jsHasGoalsDefensive: result.jsHasGoalsDefensive,
   asarGlobalConfigHasGoals: result.asarGlobalConfigHasGoals,

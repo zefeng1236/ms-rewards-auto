@@ -147,6 +147,8 @@ contextBridge.exposeInMainWorld("api", {
   //    而重下一遍同一个安装包（用户实测 16:06 / 16:11 / 16:12 连下三次）。
   downloadUpdate: (url, assetName, version) =>
     ipcRenderer.invoke("app:downloadUpdate", { url, assetName, version }),
+  // 查询当前下载会话：弹窗关闭不会停止下载，重开时据此恢复进度/结果
+  getUpdateDownloadState: () => ipcRenderer.invoke("app:getUpdateDownloadState"),
   cancelUpdateDownload: () => ipcRenderer.invoke("app:cancelUpdateDownload"),
   // 运行下载好的安装包（NSIS 会覆盖本体，主进程随后退出应用）
   runUpdateInstaller: (filePath) => ipcRenderer.invoke("app:runUpdateInstaller", filePath),

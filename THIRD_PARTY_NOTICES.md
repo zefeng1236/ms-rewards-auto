@@ -89,6 +89,18 @@
 - **项目文档**：https://kdocs.cn/l/cv6w4QJtGEfn/
 - **说明**：本软件 2026-11-17 新增的 Rewards 活动层（网页 PunchCards、连胜保护、视觉搜索、App 端任务，以及 Next.js Server Action 上报的端点与参数格式）参考了该项目的实现思路；具体端点与参数经本机只读抓包确认后独立实现。该项目的源码、二进制与配置文件均未随本软件分发。软件内「关于 → 灵感来源与致谢」同样列出作者主页链接。
 
+## 运行时可选下载引擎（打包时同步最新版）
+
+<!-- ARIA2_NEXT_NOTICE_BEGIN -->
+### aria2-next — 3.1.3
+- **许可**：GNU GPL v2；完整文本见随包分发的 `third_party/aria2-next/COPYING`。
+- **仓库**：https://github.com/AnInsomniacy/aria2-next
+- **版本**：`v3.1.3`（发布于 2026-11-30T06:33:44Z）
+- **二进制**：`aria2-next-3.1.3-windows-x86_64.exe`，18380800 B，SHA256 `a60ba810e74d99af122a86b4cdd6b034f29bff791c2b39ef8101823a66aaafb6`。
+- **源码**：`https://api.github.com/repos/AnInsomniacy/aria2-next/tarball/v3.1.3` / `https://api.github.com/repos/AnInsomniacy/aria2-next/zipball/v3.1.3` / `https://codeload.github.com/AnInsomniacy/aria2-next/tar.gz/refs/tags/v3.1.3`；发布页 `https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.1.3`。
+- **说明**：本项目未修改上游二进制，以独立进程调用；本项目自身仍按 MIT 分发。随包提供上述源码获取方式，发版流程应同时附源码归档或依据 GPLv2 第 3 条提供书面要约。
+<!-- ARIA2_NEXT_NOTICE_END -->
+
 ---
 
 本文件所列第三方组件、字体与素材**均不适用本仓库根目录 [LICENSE](LICENSE) 的 MIT 许可**，各自遵循其原始许可条款。上表已列明每个组件的许可标识；如某项未列明，请以其上游仓库的许可文件为准。

@@ -28,6 +28,8 @@ import { mergeDeep } from "../utils";
 
 const DEFAULT_CONFIG: AppConfig = {
   useGlobal: true,
+  meta: { lastSeenVersion: "" },
+  downloader: { engine: "aria2", aria2Connections: 8 },
   tasks: { sign: true, appCheckIn: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false },
   // 定期收取积分节奏 —— 必须与 config.js / global-config.js / types 逐字段对齐
   claimSchedule: { mode: "threshold", everyDays: 7, dailyAt: "09:00", threshold: 300 },
@@ -75,7 +77,7 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   browser: {
     // mirror / engine 默认值必须与 src/config.js / src/global-config.js 一致（selfcheck 有跨文件守卫）
-    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "cdn.gh-proxy.org" },
+    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "rewards.zefeng.dpdns.org" },
   },
   // 软件本体更新（0.14.5 起）—— 必须与 config.js / global-config.js / types 逐字段对齐
   update: { silentDownload: false, lastPromptDate: "", readyVersion: "", readyFile: "", readyBytes: 0, readySha256: "", dismissedVersion: "" },
@@ -753,7 +755,9 @@ export function createMockApi(): ElectronApi {
       preinstalled: false,
       downloadUrl: null,
       mirrors: [
-        { value: "auto", label: "自动（按顺序尝试全部）", latencyMs: null },
+        { value: "auto", label: "自动（测速选最快 · 失败兜底优选 IP）", latencyMs: null },
+        { value: "rewards.zefeng.dpdns.org", label: "rewards.zefeng.dpdns.org（自建 · 默认）", latencyMs: null },
+        { value: "ip-direct", label: "优选 IP 直连（绕 hosts 阻断 + 16 线程）", latencyMs: null },
         { value: "gh-proxy.com", label: "gh-proxy.com（实测最快） · 128ms", latencyMs: 128 },
         { value: "v4.gh-proxy.org", label: "v4.gh-proxy.org（官方推荐） · 203ms", latencyMs: 203 },
         { value: "cdn.gh-proxy.org", label: "cdn.gh-proxy.org（Fastly） · 356ms", latencyMs: 356 },
@@ -842,6 +846,7 @@ export function createMockApi(): ElectronApi {
     },
     // 预览模式：内置下载无桌面主进程，返回明确「不支持」语义
     downloadUpdate: async () => ({ ok: false, error: "浏览器预览模式不支持内置下载" }),
+    getUpdateDownloadState: async () => ({ active: false, progress: null, result: null, error: null }),
     cancelUpdateDownload: async () => ({ ok: true }),
     runUpdateInstaller: async () => ({ ok: false, error: "浏览器预览模式不支持安装" }),
     revealUpdateFile: async () => ({ ok: false, error: "浏览器预览模式不支持打开文件夹" }),

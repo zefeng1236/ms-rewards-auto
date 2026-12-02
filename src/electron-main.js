@@ -36,6 +36,7 @@ const desktopNotifyGuard = require("./desktop-notify-guard");
 const desktopPresence = require("./desktop-presence");
 const desktopToast = require("./desktop-toast");
 const appUpdate = require("./app-update");
+const updateDownloadState = require("./update-download-state");
 const appearance = require("./appearance");
 const uapi = require("./uapi");
 const wallpapers = require("./wallpapers");
@@ -472,6 +473,8 @@ let fingerprintStagedController = null;
 let fingerprintCommitTimer = null;
 /** 内置下载更新安装包时的取消控制器（同一时刻只允许一个下载任务） */
 let updateDownloadController = null;
+/** 下载快照：弹窗关闭/重开后可恢复同一会话，主进程是唯一真源 */
+let updateDownloadSnapshot = updateDownloadState.createUpdateDownloadState();
 
 /**
  * 更新包的**签名可信哈希**缓存（2026-10-11 供应链）。
@@ -2374,10 +2377,18 @@ function registerIpc() {
 
   // ---- 应用更新：内置下载（不跳浏览器）----
   // 下载安装包到系统「下载」目录，进度经 update-download-progress 推给渲染端。
+  // 弹窗关闭不会停止下载；getUpdateDownloadState 让重开/重试接管同一会话。
+  ipcMain.handle("app:getUpdateDownloadState", () => ({
+    ok: true,
+    ...updateDownloadSnapshot,
+    active: !!updateDownloadController,
+  }));
   ipcMain.handle("app:downloadUpdate", async (_e, payload) => {
     const { url, assetName } = payload || {};
     if (!url) return { ok: false, error: "缺少下载地址" };
-    if (updateDownloadController) return { ok: false, error: "已有更新正在下载，请稍候" };
+    if (updateDownloadController) {
+      return { ok: false, inProgress: true, progress: updateDownloadSnapshot.progress, error: "已有更新正在下载，请稍候" };
+    }
 
     // 落盘目录：优先**软件安装目录下的 updates/**，写不进去（需提权）则回落 AppData。
     // 用户要求默认放软件根目录，并确认「要提权就放 appdata」（2026-10-06）。
@@ -2403,12 +2414,20 @@ function registerIpc() {
     }
 
     updateDownloadController = new AbortController();
+    updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "start" });
     try {
+      // 下载引擎来自全局设置；缺省就是 aria2-next + 8 连接（用户 2026-12-02 定）。
+      // trustedSha 只作为传输层 checksum 交给 aria2，来源可信仍由上面的验签负责。
+      const dlCfg = (globalConfig.get() || {}).downloader || {};
       const r = await appUpdate.downloadUpdate({
         url,
         destFile,
+        engine: dlCfg.engine || "aria2",
+        connections: Number(dlCfg.aria2Connections) || 8,
+        expectedSha256: trustedSha,
         signal: updateDownloadController.signal,
         onProgress: (p) => {
+          updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "progress", progress: p });
           try {
             mainWindow?.webContents?.send("update-download-progress", p);
           } catch {
@@ -2416,6 +2435,7 @@ function registerIpc() {
           }
         },
       });
+      updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "finish", result: r });
       if (r.ok) {
         logger.info(`更新安装包已下载：${destFile}（${r.bytes} 字节）`);
         // 记录待装包信息（路径 + 版本 + 大小 + 哈希），供「点安装」时复核。
@@ -2432,7 +2452,9 @@ function registerIpc() {
           try {
             fs.rmSync(destFile, { force: true });
           } catch {}
-          return { ok: false, error: msg };
+          const failed = { ok: false, error: msg };
+          updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "finish", result: failed });
+          return failed;
         }
         try {
           const cfg = globalConfig.get() || {};
@@ -2457,6 +2479,10 @@ function registerIpc() {
         } catch {}
       }
       return r;
+    } catch (e) {
+      const failed = { ok: false, error: String((e && e.message) || e).slice(0, 240) };
+      updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "finish", result: failed });
+      return failed;
     } finally {
       updateDownloadController = null;
     }

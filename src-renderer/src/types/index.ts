@@ -80,6 +80,13 @@ export type HitokotoPosition = "sidebar" | "bottomRight" | "topbar";
 export interface AppConfig {
   /** 仅账户级配置才有：true 表示完全跟随全局 */
   useGlobal?: boolean;
+  /** 内部迁移元数据（不展示）：lastSeenVersion 用于跨版本只覆盖一次加速配置 */
+  meta?: { lastSeenVersion?: string };
+  /** 下载引擎：默认 aria2-next，8 并发；node 仅作故障回退 */
+  downloader?: {
+    engine?: "aria2" | "node" | "auto";
+    aria2Connections?: number;
+  };
   tasks: {
     sign: boolean;
     /** App 每日签到（2026-11-29）：累积「使用必应 APP 签到 / 连续签到 7 天」升级活动，默认开启 */
@@ -738,7 +745,19 @@ export interface UpdateDownloadResult {
   bytes?: number;
   /** 用户主动取消 */
   canceled?: boolean;
+  /** 已有下载在跑，本次调用未启动新下载；UI 应接管进度而非报失败 */
+  inProgress?: boolean;
+  /** 已有下载的当前进度（与 inProgress 一起返回） */
+  progress?: UpdateDownloadProgress | null;
   error?: string;
+}
+
+/** 主进程保存的更新下载快照：弹窗关闭/重开后可恢复同一会话 */
+export interface UpdateDownloadState {
+  active: boolean;
+  progress: UpdateDownloadProgress | null;
+  result: UpdateDownloadResult | null;
+  error: string | null;
 }
 
 export interface InstallFingerprintResult {
