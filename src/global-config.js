@@ -154,7 +154,7 @@ const GLOBAL_DEFAULTS = {
       brand: "Chrome", // UA / Client Hints 声明的品牌：Chrome | Edge | Opera | Vivaldi
       hardwareConcurrency: 0, // CPU 核数；0 = 由拟真种子生成
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
-      mirror: "rewards.zefeng.dpdns.org", // 默认自建 GitHub 加速器；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
+      mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
   },
   /**

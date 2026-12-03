@@ -77,7 +77,7 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   browser: {
     // mirror / engine 默认值必须与 src/config.js / src/global-config.js 一致（selfcheck 有跨文件守卫）
-    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "rewards.zefeng.dpdns.org" },
+    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "cdn.gh-proxy.org" },
   },
   // 软件本体更新（0.14.5 起）—— 必须与 config.js / global-config.js / types 逐字段对齐
   update: { silentDownload: false, lastPromptDate: "", readyVersion: "", readyFile: "", readyBytes: 0, readySha256: "", dismissedVersion: "" },
@@ -756,7 +756,6 @@ export function createMockApi(): ElectronApi {
       downloadUrl: null,
       mirrors: [
         { value: "auto", label: "自动（测速选最快 · 失败兜底优选 IP）", latencyMs: null },
-        { value: "rewards.zefeng.dpdns.org", label: "rewards.zefeng.dpdns.org（自建 · 默认）", latencyMs: null },
         { value: "ip-direct", label: "优选 IP 直连（绕 hosts 阻断 + 16 线程）", latencyMs: null },
         { value: "gh-proxy.com", label: "gh-proxy.com（实测最快） · 128ms", latencyMs: 128 },
         { value: "v4.gh-proxy.org", label: "v4.gh-proxy.org（官方推荐） · 203ms", latencyMs: 203 },

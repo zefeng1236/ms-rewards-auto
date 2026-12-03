@@ -164,18 +164,19 @@ const PINNED_VERSION = ENGINES[DEFAULT_ENGINE].version;
 /**
  * 镜像前缀链：按顺序尝试，"" 表示直连。
  *
- * 都是 GitHub 加速入口（同一用法：把原始 URL 整个拼在后面）。
- * 首选用户自建 rewards.zefeng.dpdns.org；其后是 gh-proxy 官方文档里的多 CDN 节点。
- * gh-proxy 顺序按 2026-09-21 实测吞吐排（8MB 采样）：
+ * 都是 gh-proxy 官方文档里的多 CDN 节点（同一家服务的不同入口，用法一样：
+ * 把原始 URL 整个拼在后面）。顺序按 2026-09-21 实测吞吐排的（8MB 采样）：
  *   gh-proxy.com 6.26 MB/s > v4.gh-proxy.org 1.68（官方标「推荐」）
  *   > cdn.gh-proxy.org 0.99（Fastly）> gh-proxy.org 0.24
  *   > axisnow 0.03 > v6（IPv6 线路，本机没测出数据，留给 v6 网络的用户）
  * 节点速度随时间波动，且每个用户所在网络完全不同，所以**这个顺序只是保底**：
  * auto 模式会先实测各节点延迟再重排（见 mirrorsByLatency），这里只决定
  * 「同分/全部测不到时」的先后。真正的保障始终是失败自动换下一个 + 空闲超时 + 两轮重试。
+ *
+ * ⚠️ 2026-12-03：自建节点 rewards.zefeng.dpdns.org 被上游判定滥用而停用，
+ *    已从镜像链、镜像表、选项与所有默认值中移除，恢复纯 gh-proxy 链。不要再加回来。
  */
 const MIRROR_PREFIXES = [
-  "https://rewards.zefeng.dpdns.org/",
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",
   "https://cdn.gh-proxy.org/",
@@ -195,7 +196,6 @@ const MIRROR_PREFIXES = [
  */
 const MIRROR_KEYS = {
   auto: null,
-  "rewards.zefeng.dpdns.org": "https://rewards.zefeng.dpdns.org/",
   "cdn.gh-proxy.org": "https://cdn.gh-proxy.org/",
   "gh-proxy.com": "https://gh-proxy.com/",
   "v4.gh-proxy.org": "https://v4.gh-proxy.org/",
@@ -221,7 +221,6 @@ const IP_DIRECT_FALLBACK = "__msr_preferred_ip_direct__";
 /** 供界面下拉展示的镜像源选项（顺序即自动链的尝试顺序） */
 const MIRROR_OPTIONS = [
   { value: "auto", label: "自动（测速选最快 · 失败兜底优选 IP）" },
-  { value: "rewards.zefeng.dpdns.org", label: "rewards.zefeng.dpdns.org（自建 · 默认）" },
   { value: IP_DIRECT, label: "优选 IP 直连（绕 hosts 阻断 + 16 线程）" },
   { value: "cdn.gh-proxy.org", label: "cdn.gh-proxy.org（Fastly）" },
   { value: "gh-proxy.com", label: "gh-proxy.com" },
@@ -235,13 +234,16 @@ const MIRROR_OPTIONS = [
 /**
  * 默认镜像源：配置缺失/为空/写了未知值时都退回它。
  *
- * = "rewards.zefeng.dpdns.org"。用户自建 GitHub 加速器，白名单覆盖本项目与 Chromix Releases；
- * auto 仍保留按延迟排序与优选 IP 兜底。
+ * = "cdn.gh-proxy.org"。用户实测该节点在多数国内电脑上速度更快、延迟更低；
+ * 仍保留 auto 选项用于按延迟自动排序，并在下载失败时沿镜像链回落。
+ *
+ * 2026-12-03：自建节点停用，默认值从 rewards.zefeng.dpdns.org 改回 cdn.gh-proxy.org。
+ * 已写入旧值的配置由 src/config-migrations.js 的死链清洗统一改回，无需用户手动操作。
  *
  * ⚠️ 改这个值必须同步 src/config.js 与 src/global-config.js 的
  * browser.fingerprint.mirror 默认值（selfcheck 有跨文件一致性守卫）。
  */
-const DEFAULT_MIRROR = "rewards.zefeng.dpdns.org";
+const DEFAULT_MIRROR = "cdn.gh-proxy.org";
 
 /**
  * 各镜像节点的连通延迟（毫秒）。
@@ -336,6 +338,11 @@ async function mirrorsByLatency() {
  */
 async function resolveMirrors(mirror) {
   const key = String(mirror == null ? "" : mirror).trim();
+  // 2026-12-03：自建节点已停用。账户级配置（关掉「遵循全局设置」时）可能残留旧值，
+  // 不能让它变成一个指向死链的 URL —— 一律按 auto 走 gh-proxy 链 + 优选 IP 兜底。
+  if (/^(?:https?:\/\/)?rewards\.zefeng\.dpdns\.org/i.test(key)) {
+    return [...await mirrorsByLatency(), IP_DIRECT_FALLBACK];
+  }
   // 优选 IP 直连：前缀为空串（真直连），但解析方式由标识本身决定。
   // 放在自动链的最前面 —— 实测它在阻断环境下是唯一能通的直连方案，
   // 而通了之后又有16 线程分片，吞吐比任何镜像都快。

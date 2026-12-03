@@ -947,7 +947,7 @@ function PageFingerprint({ onCanProceed }: { onCanProceed: (v: boolean) => void 
   // enable=false 等价于「跳过」：写进全局配置后与设置页、主进程回落逻辑同一口径
   const [enable, setEnable] = useState(true);
   // 与主进程 DEFAULT_MIRROR / config.js 默认值保持一致；真实值由下面 setGlobalConfig 读到后覆盖
-  const [mirror, setMirror] = useState("rewards.zefeng.dpdns.org");
+  const [mirror, setMirror] = useState("cdn.gh-proxy.org");
   const [st, setSt] = useState<FingerprintStatus | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [progress, setProgress] = useState<InstallProgress | null>(null);
@@ -1142,7 +1142,7 @@ function PageFingerprint({ onCanProceed }: { onCanProceed: (v: boolean) => void 
           <div className="wz-alert" style={{ marginTop: 12 }}>
             <strong>下载慢或失败？</strong>
             <span>
-              国内直连 GitHub Releases 通常不可达，默认走自建加速器 rewards.zefeng.dpdns.org，失败自动换节点。
+              国内直连 GitHub Releases 通常不可达，默认走 cdn.gh-proxy.org，失败自动换 gh-proxy 其他节点或直连。
               也可以在上面手动指定加速源（按延迟挑）、或改直连；下载完成后会比对上游官方
               sha256 校验完整性，不通过会自动换源重下。
             </span>

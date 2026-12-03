@@ -11,9 +11,8 @@ const RELEASES_API = `https://api.github.com/repos/${OWNER}/${REPO}/releases`;
 /** 安装包在更新目录下的子目录名 */
 const UPDATE_SUBDIR = "updates";
 
-/* 默认先用用户自建 GitHub 加速器，失败沿 gh-proxy 节点链回落，最后直连 */
+/* 与环境拟真浏览器同源：项目内已验证 gh-proxy 节点按当前默认顺序做 GitHub 加速 */
 const MIRROR_PREFIXES = [
-  "https://rewards.zefeng.dpdns.org/",
   "https://cdn.gh-proxy.org/",
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",

@@ -2284,9 +2284,11 @@ const wizardSrcFp = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "view
 
 // —— 下载链路 ——
 checkTrue(
-  "环境拟真浏览器默认自建加速器 + gh-proxy 多节点镜像链，且保留直连兜底",
-  ["rewards.zefeng.dpdns.org/", "gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"]
+  "环境拟真浏览器只走 gh-proxy 多节点镜像链（停用的自建节点已移除），且保留直连兜底",
+  ["gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"]
     .every((n) => fpSrc.includes(`"https://${n}"`)) &&
+    !fpSrc.includes('"https://rewards.zefeng.dpdns.org/"') &&
+    /const DEFAULT_MIRROR = "cdn\.gh-proxy\.org"/.test(fpSrc) &&
     /MIRROR_PREFIXES\s*=\s*\[[^\]]*""\s*,?\s*\]/.test(fpSrc)
 );
 checkTrue(
@@ -6773,9 +6775,11 @@ checkTrue(
   const migrationMockSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8");
   const migrationTypesSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8");
   checkTrue(
-    "加速器升级迁移：跨过 0.17.6 覆盖一次，load/set 双路径 + 元数据四处对齐",
-    /MIRROR_MIGRATION_TARGET = "0\.17\.6"/.test(migrationSrc) &&
-      /MIRROR_MIGRATION_DEFAULT = "rewards\.zefeng\.dpdns\.org"/.test(migrationSrc) &&
+    "停用节点死链迁移：无条件清洗 + load/set 双路径 + 元数据四处对齐 + 默认值回 gh-proxy",
+    /DEPRECATED_MIRRORS\s*=\s*\[/.test(migrationSrc) &&
+      /RESTORED_MIRROR = "cdn\.gh-proxy\.org"/.test(migrationSrc) &&
+      /isDeprecatedMirror\(fingerprint\.mirror\)/.test(migrationSrc) &&
+      !/MIRROR_MIGRATION_DEFAULT = "rewards/.test(migrationSrc) &&
       (hkGlobalConfigSrc.match(/configMigrations\.migrateAccelerationConfig/g) || []).length >= 2 &&
       /meta:\s*\{\s*lastSeenVersion:\s*""\s*\}/.test(migrationCfgSrc) &&
       /meta:\s*\{\s*lastSeenVersion:\s*""\s*\}/.test(migrationGcfgSrc) &&
@@ -6783,6 +6787,20 @@ checkTrue(
       /meta\?:\s*\{\s*lastSeenVersion\?:\s*string/.test(migrationTypesSrc) &&
       migrationPkg.scripts["test:mirror-migration"] === "node scripts/test-mirror-migration.js",
     "迁移只写进 load 或标记不落盘 → 每次启动覆盖用户设置；元数据缺字段 → 迁移失效"
+  );
+  // 行为实测：纯字符串守卫挡不住「把清洗条件改成 false && ...」这类旁路。
+  const migMod = require(path.join(ROOT, "src", "config-migrations.js"));
+  const deadCfg = { browser: { fingerprint: { mirror: "rewards.zefeng.dpdns.org" } }, meta: { lastSeenVersion: "0.17.6" } };
+  const cleaned = migMod.migrateAccelerationConfig(deadCfg, "0.17.7");
+  const keepCfg = { browser: { fingerprint: { mirror: "gh-proxy.com" } }, meta: { lastSeenVersion: "0.17.7" } };
+  const kept = migMod.migrateAccelerationConfig(keepCfg, "0.17.7");
+  checkTrue(
+    "停用节点迁移行为实测：0.17.6 存量死链被清洗，用户主动选择不被覆盖",
+    cleaned.config.browser.fingerprint.mirror === "cdn.gh-proxy.org" &&
+      cleaned.changed === true &&
+      kept.config.browser.fingerprint.mirror === "gh-proxy.com" &&
+      kept.changed === false,
+    "迁移条件被旁路或改回版本门槛 → 已升级 0.17.6 的存量配置会一直打到被封禁的域名"
   );
 }
 checkTrue(
@@ -7023,9 +7041,13 @@ checkTrue("接口链路：类型声明含 getHistory", /getHistory\(id: string/.
 // —— 内置下载更新：downloadUpdate 六处同步（缺一处就是「点了下载没反应 / 静默失败」）——
 const appUpdateSrc = fs.readFileSync(path.join(ROOT, "src", "app-update.js"), "utf8");
 checkTrue(
-  "应用更新下载/检查默认先用用户自建加速器 rewards.zefeng.dpdns.org",
-  /const MIRROR_PREFIXES = \[\s*"https:\/\/rewards\.zefeng\.dpdns\.org\/"/.test(appUpdateSrc),
-  "自建加速器没放到应用更新镜像链首位 → 更新包仍走旧节点"
+  "应用更新镜像链恢复纯 gh-proxy（停用自建节点已移除），首位 cdn.gh-proxy.org",
+  /const MIRROR_PREFIXES = \[\s*"https:\/\/cdn\.gh-proxy\.org\/"/.test(appUpdateSrc) &&
+    !appUpdateSrc.includes('"https://rewards.zefeng.dpdns.org/"') &&
+    ["gh-proxy.com/", "v4.gh-proxy.org/", "gh-proxy.org/", "axisnow.gh-proxy.org/", "v6.gh-proxy.org/"].every((n) =>
+      appUpdateSrc.includes(`"https://${n}"`)
+    ),
+  "自建节点仍在应用更新镜像链里 → 更新包会打到已被停用的域名"
 );
 // ⚠️ 签名必须含 version：主进程靠 payload.version 写 update.readyVersion，
 //漏传则 readyVersion 恒空，而「已下好待装」曾判定readyFile && readyVersion
@@ -10146,6 +10168,29 @@ checkTrue(
       /dest \+ "\.aria2"/.test(fpSrc4) &&
       !/127\.0\.0\.1:\d{2,5}|7897|ARIA2_[A-Z_]*PROXY|--all-proxy=/.test(modSrc4),
     "外部二进制未校验/用 shell 启动/取消留孤儿，或把调试代理写进交付代码 → 供应链与兼容性风险"
+  );
+}
+
+/* ============ 停用加速节点不得回流（2026-12-03） ============ */
+{
+  const runtimeFiles = [
+    "src/app-update.js",
+    "src/fingerprint-browser.js",
+    "src/config.js",
+    "src/global-config.js",
+    "src-renderer/src/api/mock.ts",
+    "src-renderer/src/views/SetupWizard.tsx",
+    "src-renderer/src/components/FingerprintBrowserPanel.tsx",
+  ];
+  // 只禁「可执行的 URL / 配置标识」；注释里说明停用原因、迁移里识别死链的常量不算回流。
+  const offenders = runtimeFiles.filter((f) => {
+    const s = fs.readFileSync(path.join(ROOT, f), "utf8");
+    return s.includes('"https://rewards.zefeng.dpdns.org/"') || s.includes('"rewards.zefeng.dpdns.org"');
+  });
+  checkTrue(
+    "GitHub 加速链全部回到公共 gh-proxy：运行时源码不得再引用停用的自建节点",
+    offenders.length === 0,
+    `以下文件仍含可执行自建节点：${offenders.join(", ") || "-"} → 更新包/内核下载会打到已被封禁的域名`
   );
 }
 

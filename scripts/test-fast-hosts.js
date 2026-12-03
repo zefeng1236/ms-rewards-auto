@@ -41,10 +41,13 @@ async function test(name, fn) {
 }
 
 (async () => {
-  await test("①b 默认加速器为自建域名，且已登记到 keys/options/prefixes", () => {
-    assert.equal(fp.DEFAULT_MIRROR, "rewards.zefeng.dpdns.org");
-    assert.equal(fp.MIRROR_KEYS["rewards.zefeng.dpdns.org"], "https://rewards.zefeng.dpdns.org/");
-    assert.equal(fp.MIRROR_PREFIXES[0], "https://rewards.zefeng.dpdns.org/");
+  await test("①b 默认加速器回到 cdn.gh-proxy.org，停用的自建节点已从 keys/prefixes 清除", () => {
+    assert.equal(fp.DEFAULT_MIRROR, "cdn.gh-proxy.org");
+    assert.equal(fp.MIRROR_KEYS["cdn.gh-proxy.org"], "https://cdn.gh-proxy.org/");
+    assert.equal(fp.MIRROR_PREFIXES[0], "https://gh-proxy.com/");
+    assert.ok(!Object.keys(fp.MIRROR_KEYS).some((k) => k.includes("rewards.zefeng")), "MIRROR_KEYS 仍含停用节点");
+    assert.ok(!fp.MIRROR_PREFIXES.some((p) => p.includes("rewards.zefeng")), "MIRROR_PREFIXES 仍含停用节点");
+    assert.equal(fp.MIRROR_PREFIXES[fp.MIRROR_PREFIXES.length - 1], "", "直连兜底丢失");
   });
 
   await test("① auto/未知档含空前缀时用优选 IP；显式 direct 保持系统 DNS", () => {

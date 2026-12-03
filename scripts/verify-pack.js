@@ -219,9 +219,10 @@ jsHasHaloSelector:
       (/PINNED_VERSION\s*=\s*"\d+\.\d+\.\d+\.\d+"/.test(t) ||
         (/PINNED_VERSION\s*=\s*ENGINES\[/.test(t) &&
           /const ENGINES\s*=\s*\{[\s\S]*?chromix[\s\S]*?\};/.test(t))) &&
-      ["rewards.zefeng.dpdns.org/", "gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"].every((n) =>
+      ["gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"].every((n) =>
         t.includes(`"https://${n}"`)
       ) &&
+      !t.includes('"https://rewards.zefeng.dpdns.org/"') &&
       t.includes("IDLE_TIMEOUT_MS") &&
       // 0.9.4.18：低速熔断 + 连接超时 + 纯查询检查更新必须进包
       t.includes("STALL_MIN_BPS") &&

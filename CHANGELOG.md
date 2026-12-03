@@ -2,30 +2,38 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
-## 0.17.6
+## 0.17.7
 
-发布日期：2026-12-02 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.6.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.17.6`（`latest` 同步推送）。
+发布日期：2026-12-03 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.7.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.17.7`（`latest` 同步推送）。
 
-### 新增
+> **0.17.6 已撤回**：该版本把 GitHub 加速默认切到自建节点，节点随后被上游判定滥用而停用，已发布的 Release 与 tag 均已删除。按「发布后版本即冻结」纪律，修复内容改由 0.17.7 发布，不再复用 0.17.6 版本号。
 
-- **aria2-next 作为默认下载引擎**：官方 v3.1.3 Windows x64 二进制随安装包分发（`resources/tools/aria2-next/`），默认 8 连接。应用更新包与环境拟真浏览器两条下载链都优先使用 aria2 的逐连接重试、断点续传、低速恢复与 checksum；二进制缺失、哈希不符、启动失败或全镜像失败时自动回退原有 Node.js 下载链。验签哈希、MZ 头、大小、SHA256、安装前二次校验等公共信任链保持不变，aria2 只负责搬字节。
-- **打包时自动锁定 aria2-next 最新正式版**：`beforePack` 每次打 Windows 包都查询 GitHub latest Release，比对官方 checksums 后同步二进制、GPLv2 `COPYING`、源码获取地址与 `metadata.json`；网络或校验失败直接中止打包，不静默沿用旧版。CI 打包步骤注入 `GH_TOKEN`。
+### 紧急修复
+
+- **全面停用自建加速节点，恢复公共 gh-proxy 链**：应用更新包与环境拟真浏览器两条下载链的镜像前缀、镜像表、下拉选项，以及四处默认值（`config.js` / `global-config.js` / `mock.ts` / 向导与面板）全部移除自建节点，恢复 0.17.5 时代的 gh-proxy 多节点顺序，默认值回到 `cdn.gh-proxy.org`。
+- **存量配置死链清洗**：0.17.6 的「跨版本覆盖一次」已把升级用户的 mirror 强制写到停用节点。迁移改为**无条件清洗**（不依赖 `lastSeenVersion`，否则已升级用户永远触发不到），把该值改回 `cdn.gh-proxy.org`，同时不覆盖用户主动选择的其它节点；`resolveMirrors` 对账户级残留旧值也做兜底，一律走 gh-proxy 自动链。
+- **守卫与回归**：selfcheck / verify-pack / `test:mirror-migration` / `test:fast-hosts` 全部改为「不得再出现可执行自建节点」，旧值反例验证变红。
+
+### 新增（承接 0.17.6）
+
+- **aria2-next 作为默认下载引擎**：官方 v3.1.3 Windows x64 二进制随安装包分发（`resources/tools/aria2-next/`），默认 8 连接。应用更新包与环境拟真浏览器两条下载链都优先使用 aria2 的逐连接重试、断点续传、低速恢复与 checksum；二进制缺失、哈希不符、启动失败或全镜像失败时自动回退原有 Node.js 下载链。验签哈希、MZ 头、大小、SHA256、安装前二次校验等公共信任链保持不变。
+- **打包时自动锁定 aria2-next 最新正式版**：`beforePack` 每次打 Windows 包都查询 GitHub latest Release，比对官方 checksums 后同步二进制、GPLv2 `COPYING`、源码获取地址与 `metadata.json`；网络或校验失败直接中止打包。
 - **更新下载会话可恢复**：主进程以 reducer 维护唯一真源，弹窗关闭不中断下载，重开/重试通过 `app:getUpdateDownloadState` 接管同一会话。
-- **新测试**：`test:aria2-runtime`（二进制哈希反例、进度解析、代理变量去重、接线断言）、`test:aria2-latest`、`test:aria2-default`、`test:mirror-migration`、`test:fast-hosts`、`test:update-download-state`。
+- **新测试**：`test:aria2-runtime` / `test:aria2-latest` / `test:aria2-default` / `test:mirror-migration` / `test:fast-hosts` / `test:update-download-state`。
 
-### 修复
+### 修复（承接 0.17.6）
 
-- **`engine: "aria2"` 曾是死配置**：此前只把二进制复制进安装包，没有任何下载代码调用它；本版补齐两条链的分派与主进程传参，并用 selfcheck 守卫锁死（旧值反例验证变红）。
-- **依赖安全告警**：修复 GitHub Dependabot #102（minimatch / GHSA-cf2h-pxjq-68xw）与 #103（node-tar / GHSA-25mm-r35j-6hgm），并一并清掉官方源 `npm audit` 检出的 cross-spawn critical 与 ws high；`overrides` 钉到 tar 8.0.2 / minimatch 11.0.8 / cross-spawn 7.1.0 / ws 8.23.0，官方源审计 0 漏洞。
+- **`engine: "aria2"` 曾是死配置**：此前只把二进制复制进安装包，没有任何下载代码调用它；现补齐两条链的分派与主进程传参，并用 selfcheck 守卫锁死。
+- **依赖安全告警**：修复 GitHub Dependabot #102（minimatch / GHSA-cf2h-pxjq-68xw）与 #103（node-tar / GHSA-25mm-r35j-6hgm），并清掉官方源 `npm audit` 检出的 cross-spawn critical 与 ws high；官方源审计 0 漏洞。
 - **长度双校验失效**：`downloadParallel` 此前只返回 `{ file, size }`，调用点的 `r.total > 0 && size !== r.total` 恒为 false；现补上 `total`。
-- **默认加速器迁移与 hosts 优选 IP**：跨版本只覆盖一次加速源，避免每次启动覆盖用户后来的选择；GitHub 直连兜底接入优选 IP 白名单解析。
+- **hosts 优选 IP**：GitHub 直连兜底接入优选 IP 白名单解析。
 
 ### 升级须知
 
-- Windows 安装包需手动下载安装（UAC 提权），不会自动升级；0.17.5 安装后直接升级到 0.17.6。
+- Windows 安装包需手动下载安装（UAC 提权），不会自动升级；0.17.5 与已装 0.17.6 的用户请直接升级到 0.17.7。
 - aria2-next 为 GPLv2 独立进程，项目自身仍按 MIT 分发；条款、源码获取方式与第三方声明见 `THIRD_PARTY_NOTICES.md`，根目录 `LICENSE` 保持纯 MIT。
 - 安装包体积增加约 5.5 MB（压缩后）；默认下载并发固定 8，如需强制走原 Node.js 下载链可将 `downloader.engine` 设为 `node`。
-- Docker 版：compose 内置 Watchtower 每 6 小时检查 `latest`；锁定版本把 `image:` 改成 `0.17.6` 并删掉 watchtower 服务。
+- Docker 版：compose 内置 Watchtower 每 6 小时检查 `latest`；锁定版本把 `image:` 改成 `0.17.7` 并删掉 watchtower 服务。
 
 ## 0.17.5
 

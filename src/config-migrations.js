@@ -1,11 +1,30 @@
 "use strict";
-
 /**
- * 配置迁移：跨版本只执行一次，避免每次启动覆盖用户后来选择的加速源。
- * 目标版本 = 下一个发布版 0.17.6；从低于该版本的配置升级时，强制切到自建加速器。
+ * 配置迁移：把已停用的自建加速节点清洗回 gh-proxy 默认值。
+ *
+ * 背景（2026-12-03）：0.17.6 曾用「跨版本覆盖一次」把用户 mirror 强制切到
+ * rewards.zefeng.dpdns.org；该自建节点随后被上游判定滥用而停用。
+ *
+ * ⚠️ 为什么不能再用版本门槛：已经升级到 0.17.6 的用户
+ *    meta.lastSeenVersion 已经是 0.17.6，任何「跨过某版本才覆盖」的判断
+ *    都触发不到他们，坏配置会一直留在盘上。所以这里改成**无条件死链清洗**：
+ *    只要 mirror 明确指向停用节点，任何版本、任何 lastSeenVersion 都改回默认值。
+ *
+ * 只清洗「明确指向死链」的值；用户后来主动选的 gh-proxy 节点 / auto /
+ * ip-direct / direct 一律不动 —— 不再重演「每次启动覆盖用户选择」。
  */
-const MIRROR_MIGRATION_TARGET = "0.17.6";
-const MIRROR_MIGRATION_DEFAULT = "rewards.zefeng.dpdns.org";
+
+/** 已停用的自建节点（标识与完整 URL 两种历史写法都算） */
+const DEPRECATED_MIRRORS = [
+  "rewards.zefeng.dpdns.org",
+  "https://rewards.zefeng.dpdns.org/",
+];
+/** 恢复后的默认值，必须与 fingerprint-browser.js 的 DEFAULT_MIRROR 一致 */
+const RESTORED_MIRROR = "cdn.gh-proxy.org";
+
+// 保留这两个导出名，供自检守卫与离线测试锁定「默认值已回到 gh-proxy」。
+const MIRROR_MIGRATION_DEFAULT = RESTORED_MIRROR;
+const MIRROR_MIGRATION_TARGET = "0.17.7";
 
 function parseVersion(v) {
   const m = String(v || "").trim().replace(/^v/i, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/);
@@ -24,6 +43,13 @@ function compareVersion(a, b) {
   return 0;
 }
 
+function isDeprecatedMirror(value) {
+  const key = String(value == null ? "" : value).trim().toLowerCase();
+  if (!key) return false;
+  return DEPRECATED_MIRRORS.some((d) => key === d || key === `${d}/`) ||
+    key.startsWith("https://rewards.zefeng.dpdns.org");
+}
+
 /**
  * @param {object} cfg 已合并默认值的全局配置
  * @param {string} currentVersion 当前运行版本（package.json version）
@@ -34,16 +60,13 @@ function migrateAccelerationConfig(cfg, currentVersion) {
   const browser = source.browser && typeof source.browser === "object" ? { ...source.browser } : {};
   const fingerprint = browser.fingerprint && typeof browser.fingerprint === "object" ? { ...browser.fingerprint } : {};
   const meta = source.meta && typeof source.meta === "object" ? { ...source.meta } : {};
-  const prev = parseVersion(meta.lastSeenVersion) ? String(meta.lastSeenVersion) : "0.0.0";
   const cur = parseVersion(currentVersion) ? String(currentVersion) : "";
   let changed = false;
 
-  // 只有「跨过目标版本」才覆盖；同版本重启/后续改设置都不再动。
-  if (cur && compareVersion(prev, MIRROR_MIGRATION_TARGET) < 0 && compareVersion(cur, MIRROR_MIGRATION_TARGET) >= 0) {
-    if (fingerprint.mirror !== MIRROR_MIGRATION_DEFAULT) {
-      fingerprint.mirror = MIRROR_MIGRATION_DEFAULT;
-      changed = true;
-    }
+  // 死链清洗：无条件执行，覆盖所有已升级到 0.17.6 的存量配置。
+  if (isDeprecatedMirror(fingerprint.mirror)) {
+    fingerprint.mirror = RESTORED_MIRROR;
+    changed = true;
   }
   if (cur && meta.lastSeenVersion !== cur) {
     meta.lastSeenVersion = cur;
@@ -55,9 +78,12 @@ function migrateAccelerationConfig(cfg, currentVersion) {
 }
 
 module.exports = {
+  DEPRECATED_MIRRORS,
+  RESTORED_MIRROR,
   MIRROR_MIGRATION_TARGET,
   MIRROR_MIGRATION_DEFAULT,
   parseVersion,
   compareVersion,
+  isDeprecatedMirror,
   migrateAccelerationConfig,
 };
