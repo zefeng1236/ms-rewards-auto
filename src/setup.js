@@ -16,6 +16,8 @@ const logger = require("./logger");
  *   liquidGlass 初始是否启用液态玻璃效果
  *   autoLaunch  初始是否开机自启（由主进程同步到系统登录项）
  *   launchToTray 开机自启时是否隐藏到托盘
+ *   preventSleep 初始是否阻止计算机休眠（由主进程同步到 launch.json + 电源守卫）
+ *   preventSleepOnlyOnAc 初始是否「仅在插电时生效」（仅笔记本显示该选项）
  */
 
 const FILE = sp.resolve("setup.json");
@@ -33,6 +35,8 @@ const DEFAULTS = {
   liquidGlass: true,
   autoLaunch: false,
   launchToTray: false,
+  preventSleep: false,
+  preventSleepOnlyOnAc: false,
 };
 
 function normLang(v) {
@@ -83,6 +87,9 @@ function get() {
     liquidGlass: raw.liquidGlass !== false,
     autoLaunch: raw.autoLaunch === true,
     launchToTray: raw.launchToTray === true,
+    // 老 setup.json 缺字段时默认关闭，不用 deepMerge 复活用户「关闭」的意图
+    preventSleep: raw.preventSleep === true,
+    preventSleepOnlyOnAc: raw.preventSleepOnlyOnAc === true,
   };
   if (!out.done) return migrateUpgradedVaultUser(out);
   return out;
@@ -99,6 +106,8 @@ function set(patch) {
     liquidGlass: merged.liquidGlass !== false,
     autoLaunch: merged.autoLaunch === true,
     launchToTray: merged.launchToTray === true,
+    preventSleep: merged.preventSleep === true,
+    preventSleepOnlyOnAc: merged.preventSleepOnlyOnAc === true,
   };
   try {
     fs.writeFileSync(FILE, JSON.stringify(out, null, 2), "utf8");

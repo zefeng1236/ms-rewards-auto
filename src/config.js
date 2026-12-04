@@ -63,6 +63,13 @@ const DEFAULTS = {
      * 而每次都读又要开浏览器；两个固定时机 + 阈值正好折中。
      */
     threshold: 300,
+    /**
+     * 实验：用 Next.js Server Action（reportClaimAllPoints）领取，而不是页面点击。
+     * 默认关：action id 依赖 JS chunk 里的具名引用，微软改版/剥离名称就失效；
+     * 且非 UI 写路径风控更高。失败时自动回退页面点击，单轮只发一次 POST。
+     * ⚠️ 四处对齐（config / global-config / types / mock），缺一 → 旧配置白屏。
+     */
+    serverAction: false,
   },
   /**
    * 桌面应用专属任务的触发方式（2026-11-19 用户要求「别打断工作」）。

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog, nativeImage, screen, Notification, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog, nativeImage, screen, Notification, powerMonitor, powerSaveBlocker } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -25,6 +25,8 @@ const hitokoto = require("./hitokoto");
 const holiday = require("./holiday");
 const bgLimit = require("./wallpaper-limit");
 const cancel = require("./cancel");
+const { buildTrayMenuTemplate, trayToolTip } = require("./tray-menu");
+const powerSave = require("./power-save");
 const ensureDeps = require("./ensure-deps");
 const fpBrowser = require("./fingerprint-browser");
 const windowsHello = require("./windows-hello");
@@ -111,6 +113,29 @@ let tray = null;
 let forceQuit = false;
 /** 后台工作（守护/自动推送/Chromium 安装）是否已启动，避免重复启动 */
 let backgroundStarted = false;
+
+/* ---------------- 阻止计算机休眠（2026-12-03） ---------------- */
+/** 电源守卫控制器；懒创建，避免 app ready 之前碰 powerMonitor */
+let sleepGuard = null;
+/** 是否检测到电池（笔记本）：只查一次，探测失败按「没有电池」处理 */
+let hasBatteryCache = null;
+
+function getSleepGuard() {
+  if (!sleepGuard) {
+    sleepGuard = powerSave.createPowerSaveController({
+      powerSaveBlocker,
+      powerMonitor,
+      logger,
+      isOnBatteryPower: () => powerMonitor.isOnBatteryPower(),
+    });
+  }
+  return sleepGuard;
+}
+
+/** 配置变化或 AC/电池切换时重算是否阻止休眠 */
+function syncSleepGuard(cfg) {
+  return getSleepGuard().sync(cfg || launch.get());
+}
 
 // 单实例锁：避免「开机自启已在托盘驻留 + 又双击图标」时出现多进程
 // （否则会有多个托盘图标、多个守护进程重复跑任务）。--smoke 冒烟测试豁免，
@@ -454,6 +479,8 @@ function setRunning(v) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("running", v);
   }
+  // 托盘菜单随运行态重建（taskRunning 由调用方先赋好值，见 runIds）
+  refreshTrayMenu();
   // 运行状态变化时立即推一次数据，让卡片及时反映最新结果
   pushAccounts();
 }
@@ -570,8 +597,9 @@ async function runIds(ids, interactive, opts = {}) {
   batchSkip.clear();
   // 预置：第一个立即工作，其余排队（轮到时 start 回调改为 working）
   valid.forEach((id, i) => setAccountStatus(id, i === 0 ? "running" : "waiting"));
-  setRunning(true);
+  // ⚠️ 先置 taskRunning 再 setRunning：后者会刷新托盘菜单，顺序反了菜单会显示「空闲」
   taskRunning = true;
+  setRunning(true);
   try {
     const results = await runner.runBatch(valid, {
       interactive,
@@ -1519,13 +1547,31 @@ function activateApp(startHidden) {
   startBackgroundWork();
 }
 
-/** 构建托盘右键菜单 */
-function buildTrayMenu() {
-  return Menu.buildFromTemplate([
-    { label: "显示主窗口", click: () => activateApp(false) },
-    { type: "separator" },
-    { label: "退出", click: () => { forceQuit = true; app.quit(); } },
-  ]);
+/**
+ * 刷新托盘右键菜单与悬停提示。
+ *
+ * 菜单按当前 `taskRunning` 每次重建（不再是静态模板）：状态行、开始/停止互斥、
+ * tooltip 一起切换。只由 `createTray` 与 `setRunning` 调用 —— 任务开始/结束必经
+ * setRunning，所以不需要右键事件补刷（各平台 right-click 与自动弹菜单时序不一致）。
+ *
+ * ⚠️ runIds 里必须先赋 taskRunning 再调 setRunning，否则这里读到旧值。
+ */
+function refreshTrayMenu() {
+  if (!tray || (typeof tray.isDestroyed === "function" && tray.isDestroyed())) return;
+  tray.setToolTip(trayToolTip(taskRunning));
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      buildTrayMenuTemplate({
+        taskRunning,
+        actions: {
+          showWindow: () => activateApp(false),
+          startTasks: () => trayStartTasks(),
+          stopTasks: () => trayStopTasks(),
+          quit: () => { forceQuit = true; app.quit(); },
+        },
+      })
+    )
+  );
 }
 
 /** 托盘/窗口图标路径候选：打包后取 resources 下经 extraResources 释放的 ico，
@@ -1554,8 +1600,8 @@ function createTray() {
     return null;
   }
   tray = new Tray(icon);
-  tray.setToolTip("MS Rewards 自动任务");
-  tray.setContextMenu(buildTrayMenu());
+  // 菜单与提示按当前运行态生成（首次进入通常是空闲）
+  refreshTrayMenu();
   // 左键点击：窗口可见则收起到托盘，否则唤出（与多数桌面软件一致）
   tray.on("click", () => {
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
@@ -1580,6 +1626,44 @@ function vaultGuard() {
   if (!vault.isConfigured()) return null;
   if (vault.isUnlocked()) return null;
   return { ok: false, error: "保险库已锁定，请先解锁后再执行该操作" };
+}
+
+/**
+ * 运行全部已启用账号：IPC `app:runAll` 与托盘「开始任务」共用同一入口，
+ * 避免两处各写一遍闸门 / 去重 / 账号过滤逻辑导致漂移。
+ * opts.force = true 时忽略「单次执行数量」限制，一轮把当天任务全部做完。
+ */
+async function startAllTasks(opts = {}) {
+  const vg = vaultGuard();
+  if (vg) return vg;
+  if (running) return { ok: false, error: "已有任务正在运行，请稍候" };
+  const ids = accounts.list().filter((a) => a.enabled).map((a) => a.id);
+  if (ids.length === 0) return { ok: false, error: "没有已启用的账户" };
+  return runIds(ids, true, opts || {});
+}
+
+/** 停止当前任务：IPC `app:stop` 与托盘「停止任务」共用 */
+function stopTasks() {
+  if (!running) return { ok: false, error: "当前没有正在运行的任务" };
+  logger.warn("收到停止指令，正在中断当前任务...");
+  cancel.abort();
+  return { ok: true };
+}
+
+/** 托盘「开始任务」：不弹窗打断用户，失败只记日志（tooltip 会给运行反馈） */
+function trayStartTasks() {
+  Promise.resolve()
+    .then(() => startAllTasks())
+    .then((r) => {
+      if (r && !r.ok) logger.warn(`托盘「开始任务」未启动：${r.error}`);
+    })
+    .catch((e) => logger.warn(`托盘「开始任务」异常：${e && e.message}`));
+}
+
+/** 托盘「停止任务」 */
+function trayStopTasks() {
+  const r = stopTasks();
+  if (r && !r.ok) logger.warn(`托盘「停止任务」未执行：${r.error}`);
 }
 
 function registerIpc() {
@@ -1910,16 +1994,9 @@ function registerIpc() {
     return r;
   });
 
-  // 运行全部已启用账号（串行 + 随机 20–60 秒）
+  // 运行全部已启用账号（串行 + 随机 20–60 秒）；托盘「开始任务」共用 startAllTasks
   // opts.force = true 时忽略「单次执行数量」限制，一轮把当天任务全部做完
-  ipcMain.handle("app:runAll", async (_e, opts) => {
-    const vg = vaultGuard();
-    if (vg) return vg;
-    if (running) return { ok: false, error: "已有任务正在运行，请稍候" };
-    const ids = accounts.list().filter((a) => a.enabled).map((a) => a.id);
-    if (ids.length === 0) return { ok: false, error: "没有已启用的账户" };
-    return runIds(ids, true, opts || {});
-  });
+  ipcMain.handle("app:runAll", async (_e, opts) => startAllTasks(opts));
 
   // 运行选中的账号（复选框批量；串行 + 随机 20–60 秒）
   ipcMain.handle("app:runSelected", async (_e, ids) => {
@@ -1930,13 +2007,8 @@ function registerIpc() {
     return runIds(ids, true);
   });
 
-  // 停止当前任务（全部）
-  ipcMain.handle("app:stop", () => {
-    if (!running) return { ok: false, error: "当前没有正在运行的任务" };
-    logger.warn("收到停止指令，正在中断当前任务...");
-    cancel.abort();
-    return { ok: true };
-  });
+  // 停止当前任务（全部）；托盘「停止任务」共用 stopTasks
+  ipcMain.handle("app:stop", () => stopTasks());
 
   // 只停止单个账号：正在执行则中断该账号作用域；仍在排队则标记轮到时跳过
   ipcMain.handle("account:stop", (_e, id) => {
@@ -2743,7 +2815,22 @@ function registerIpc() {
     const next = launch.set(patch || {});
     // 立即把设置同步到系统登录项（注册/取消开机自启）
     launch.syncLoginItems(app, next);
+    // 「阻止休眠」是系统级副作用，开关一改立刻启停 powerSaveBlocker
+    syncSleepGuard(next);
     return next;
+  });
+
+  // 是否有电池（笔记本）：决定 UI 要不要显示「仅在插电时生效」。
+  // 查 Win32_Battery 要起一次 PowerShell，结果缓存；探测失败按 false 处理，不误显示选项。
+  ipcMain.handle("app:hasBattery", async () => {
+    if (hasBatteryCache === null) {
+      try {
+        hasBatteryCache = await powerSave.detectHasBattery();
+      } catch {
+        hasBatteryCache = false;
+      }
+    }
+    return hasBatteryCache;
   });
 
   // ---- 关闭主窗口的「每次询问」选项卡 ----
@@ -2778,6 +2865,14 @@ function registerIpc() {
       launch.syncLoginItems(app, launch.set({
         autoLaunch: next.autoLaunch,
         launchToTray: next.launchToTray,
+      }));
+    }
+    // 向导里的「阻止休眠 / 仅在插电时生效」也要立刻落到 launch.json 与电源守卫，
+    // 否则用户在引导页选了，进主界面之前不会真正生效。
+    if (p.preventSleep !== undefined || p.preventSleepOnlyOnAc !== undefined) {
+      syncSleepGuard(launch.set({
+        preventSleep: next.preventSleep,
+        preventSleepOnlyOnAc: next.preventSleepOnlyOnAc,
       }));
     }
     return next;
@@ -3089,6 +3184,12 @@ app.whenReady().then(() => {
   const launchCfg = launch.get();
   // 确保系统登录项与保存的设置一致（例如被其它方式改过注册表）
   launch.syncLoginItems(app, launchCfg);
+  // 启动时按已保存设置恢复「阻止休眠」（重启 / 覆盖安装后不丢状态）
+  syncSleepGuard(launchCfg);
+  // 预热电池探测：向导第 5 页打开时不用等 PowerShell 返回
+  void powerSave.detectHasBattery().then((v) => {
+    if (hasBatteryCache === null) hasBatteryCache = v;
+  }).catch(() => {});
 
   // 全局日志实时推送到渲染进程（外部全局日志面板）
   logger.onLog((line) => {

@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld("api", {
   // 启动与托盘（应用级偏好，独立于账户）
   getLaunch: () => ipcRenderer.invoke("launch:get"),
   setLaunch: (patch) => ipcRenderer.invoke("launch:set", patch),
+  // 是否有电池（笔记本）：决定 UI 要不要显示「仅在插电时生效」
+  hasBattery: () => ipcRenderer.invoke("app:hasBattery"),
 
   // 关闭主窗口的「每次询问」选项卡：上报用户选择（tray/exit + 是否记住）
   closeChoice: (choice, remember) => ipcRenderer.invoke("app:close-choice", choice, remember),

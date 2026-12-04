@@ -16,6 +16,11 @@ const logger = require("./logger");
  *   closeAction    点击 × 关闭主窗口的行为：ask=每次询问 / tray=退出到托盘 / exit=完全退出。
  *                  同时向后兼容写出 minimizeToTray（tray/ask=true，exit=false），
  *                  老版本读到该字段也不会错乱
+ *   preventSleep   是否阻止计算机休眠（powerSaveBlocker / prevent-app-suspension）
+ *   preventSleepOnlyOnAc  「仅在插电时生效」：有电池的设备上，用电池时不阻止休眠
+ *
+ * ⚠️ 新增字段一律用 `=== true` 规范化：老 launch.json 缺字段时默认关闭，
+ * 不能因为 deepMerge 补默认值把用户「关闭」的意图复活。
  */
 
 const FILE = sp.resolve("launch.json");
@@ -25,6 +30,8 @@ const DEFAULTS = {
   launchToTray: false,
   launchDelay: 10,
   closeAction: "ask",
+  preventSleep: false,
+  preventSleepOnlyOnAc: false,
 };
 
 const CLOSE_ACTIONS = ["ask", "tray", "exit"];
@@ -62,6 +69,8 @@ function get() {
     closeAction,
     // 向后兼容字段：只由 closeAction 推导，不接受直接写入
     minimizeToTray: closeAction !== "exit",
+    preventSleep: raw.preventSleep === true,
+    preventSleepOnlyOnAc: raw.preventSleepOnlyOnAc === true,
   };
 }
 
@@ -75,6 +84,8 @@ function set(patch) {
     launchDelay: clampDelay(merged.launchDelay),
     closeAction: normCloseAction(merged.closeAction),
     minimizeToTray: normCloseAction(merged.closeAction) !== "exit",
+    preventSleep: merged.preventSleep === true,
+    preventSleepOnlyOnAc: merged.preventSleepOnlyOnAc === true,
   };
   try {
     fs.writeFileSync(FILE, JSON.stringify(out, null, 2), "utf8");

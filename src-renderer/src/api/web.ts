@@ -376,6 +376,8 @@ export function createWebApi(): ElectronApi {
     /* ---------------- 启动与托盘 ---------------- */
     getLaunch: () => rpc<LaunchConfig>("getLaunch"),
     setLaunch: (patch) => rpc<LaunchConfig>("setLaunch", patch),
+    // Docker / 浏览器版没有桌面电源语义，恒按「无电池」处理
+    hasBattery: () => Promise.resolve(false),
     closeChoice: (_choice: Exclude<CloseAction, "ask">, _remember: boolean) =>
       rpc<{ ok: boolean }>("closeChoice"),
     onClosePrompt: () => () => { /* Web 无窗口关闭语义 */ },

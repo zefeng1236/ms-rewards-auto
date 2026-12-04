@@ -260,6 +260,8 @@ async function downloadWithAria2({
   let stdoutTail = "";
   let lastProgress = { loaded: 0, total: Number(total) || 0, pct: 0, speed: 0, connections: n };
   let stdoutBuf = "";
+  /** 最近一次收到真实摘要行的时间，用于心跳判定 */
+  let lastProgressAt = Date.now();
   const onAbort = () => {
     canceled = true;
     try {
@@ -268,7 +270,7 @@ async function downloadWithAria2({
   };
   if (signal) signal.addEventListener("abort", onAbort, { once: true });
 
-  // 摘要行每秒一条；同时用文件体积兜底，避免 aria2 输出格式变化时进度卡死
+  // 摘要行每秒一条，是进度的唯一真源（见下方 heartbeatTimer 的注释：文件体积不可信）
   const onStdout = (chunk) => {
     const text = chunk.toString("utf8");
     stdoutTail = (stdoutTail + text).slice(-3000);
@@ -278,13 +280,21 @@ async function downloadWithAria2({
     for (const line of lines) {
       const p = parseProgressLine(line);
       if (!p) continue;
+      const reportedTotal = p.total || lastProgress.total;
+      // 进程结束前不接受 loaded == total 的摘要行：aria2 在预分配/校验阶段
+      // 也会输出满值行，而真正的完成由 close 之后的 onProgress(100) 补发。
+      // 这样即使上游输出格式变化，进度条也不会提前跳到 100%。
+      const safeLoaded = reportedTotal > 0 && p.loaded >= reportedTotal
+        ? reportedTotal - 1
+        : p.loaded;
       lastProgress = {
-        loaded: p.loaded || lastProgress.loaded,
-        total: p.total || lastProgress.total,
+        loaded: safeLoaded || lastProgress.loaded,
+        total: reportedTotal || lastProgress.total,
         pct: Math.min(99, Number(p.pct) || 0),
         speed: p.speed || 0,
         connections: p.connections || n,
       };
+      lastProgressAt = Date.now();
       if (onProgress) {
         try {
           onProgress({ ...lastProgress });
@@ -298,24 +308,23 @@ async function downloadWithAria2({
   child.stdout.on("data", onStdout);
   child.stderr.on("data", onStderr);
 
-  const statTimer = setInterval(() => {
+  /**
+   * 摘要行心跳：只重发最后一次**真实**进度，不再读文件大小。
+   *
+   * ⚠️ 绝不能拿 fs.statSync(destFile).size 当「已下载字节数」：aria2 多连接分片
+   * 会先写高偏移、把文件扩到总长（中间留空洞），从一开始 size 就等于 total。
+   * 2026-12-03 用户实测进度条在 4% / 100% 之间每秒来回跳，就是旧 statTimer
+   * 用这个 size 覆盖 loaded 导致的。唯一可信的进度源是 parseProgressLine。
+   * 这里只在摘要行超过 5 秒没来时重发一次旧值，让 UI 保持「活着」但不伪造数字。
+   */
+  const heartbeatTimer = setInterval(() => {
     if (canceled) return;
-    try {
-      const size = fs.statSync(destFile).size;
-      if (size > lastProgress.loaded) {
-        const t = lastProgress.total || Number(total) || 0;
-        lastProgress = {
-          ...lastProgress,
-          loaded: size,
-          pct: t > 0 ? Math.min(99, Math.round((size / t) * 100)) : lastProgress.pct,
-        };
-        if (onProgress) {
-          try {
-            onProgress({ ...lastProgress });
-          } catch {}
-        }
-      }
-    } catch {}
+    if (Date.now() - lastProgressAt < 5000) return;
+    if (onProgress) {
+      try {
+        onProgress({ ...lastProgress });
+      } catch {}
+    }
   }, 1000);
 
   const result = await new Promise((resolve) => {
@@ -327,7 +336,7 @@ async function downloadWithAria2({
     };
     child.on("error", (e) => done({ ok: false, fallback: true, error: `aria2-next 进程异常：${e.message}` }));
     child.on("close", (code) => {
-      clearInterval(statTimer);
+      clearInterval(heartbeatTimer);
       if (signal) {
         try {
           signal.removeEventListener("abort", onAbort);
@@ -345,7 +354,9 @@ async function downloadWithAria2({
           .split(/\r?\n/)
           .map((s) => s.trim())
           .filter(Boolean)
-          .filter((s) => !/^\[#|^FILE:|^\*\*\*|^=+$/.test(s))
+          // stdoutTail 是从尾部截断的，首段常是进度摘要行的残片（如 "iB ETA:25s]"），
+          // 不以 [# 开头，光滤 ^\[# 会漏掉它，把半截进度塞进错误文案里。
+          .filter((s) => !/^\[#|^FILE:|^\*\*\*|^=+$|ETA:|CN:\d|DL:/.test(s))
           .slice(-3)
           .join(" | ");
         const reason = EXIT_MESSAGES[code] ? `（${EXIT_MESSAGES[code]}）` : "";

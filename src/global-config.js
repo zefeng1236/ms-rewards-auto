@@ -54,6 +54,8 @@ const GLOBAL_DEFAULTS = {
     dailyAt: "09:00", // daily 模式：本地时区 HH:MM
     // 阈值补领：每天首次运行 / 收工时各读一次「可领取」，≥ 此值就领。0 = 关闭
     threshold: 300,
+    // 实验：改走 reportClaimAllPoints Server Action（默认关，失败回退页面点击）
+    serverAction: false,
   },
   /**
    * 桌面应用专属任务触发方式（2026-11-19）。⚠️ 必须与 config.js DEFAULTS.desktopTask、

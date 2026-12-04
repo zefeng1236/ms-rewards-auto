@@ -489,16 +489,121 @@ checkTrue(
 // —— 确认按钮匹配：2026-11-06 日志给出真实文案「2,845 待领取 领取积分」——
 checkTrue(
   "确认按钮匹配规则单一真源：主文档 / iframe / 落地页共用 findClaimActionInPage",
-  (tasksSource.match(/evaluate\(findClaimActionInPage, CLAIM_ACTION_RE\)/g) || []).length === 2 &&
+  (tasksSource.match(/evaluate\(findClaimActionInPage,/g) || []).length === 3 &&
+    /evaluate\(findClaimActionInPage, CLAIM_ACTION_RE\)/.test(tasksSource) &&
+    /\{\s*\.\.\.CLAIM_ACTION_RE,\s*allowWeak: true,?\s*\}/.test(tasksSource) &&
     /evaluate\(findClaimActionInPage, \{ \.\.\.CLAIM_ACTION_RE, weak: CLAIM_ACTION_RE\.strong \}\)/.test(tasksSource),
   "三处各写一套正则 → 改一处漏两处，页面换文案又抓瞎"
 );
 checkTrue(
   "确认按钮支持「以数字开头」的真实文案（实测 2,845 待领取 领取积分）",
   /strong:\s*"[^"]*领取积分/.test(tasksSource) &&
-    /const level = strong\.test\(t\) \? 0 : weak\.test\(t\) \? 1 : 99/.test(tasksSource) &&
+    /const level = strong\.test\(t\) \? 0 : weakAllowed && weak\.test\(t\) \? 1 : 99/.test(tasksSource) &&
     /deny\.test\(t\)/.test(tasksSource),
   "旧规则 ^(领取|…) 在真实按钮清单上 0 命中 → 日志「没找到确认按钮」，兜底误点「兑换」"
+);
+// —— 2026-12-03 用户日志「713→?」：确认环节误点 + 回读把成功判成失败 ——
+checkTrue(
+  "确认按钮：无对话框的整页作用域禁用 weak 泛词（防误点导航栏「兑换」）",
+  /const allowWeakInPage = re\.allowWeak === true/.test(tasksSource) &&
+    /const weakAllowed = inDialog \|\| allowWeakInPage/.test(tasksSource) &&
+    /const level = strong\.test\(t\) \? 0 : weakAllowed && weak\.test\(t\) \? 1 : 99/.test(tasksSource) &&
+    /weak: CLAIM_ACTION_RE\.strong/.test(tasksSource),
+  "2026-12-03 日志：整页只有导航栏「兑换」却被记成「已确认对话框按钮」，积分 713 分没动"
+);
+checkTrue(
+  "对话框识别大小写不敏感，且确认环节日志无条件带按钮清单",
+  /\[class\*='dialog' i\]/.test(tasksSource) &&
+    /\[class\*='modal' i\]/.test(tasksSource) &&
+    /const actionDiag =/.test(tasksSource) &&
+    /｜对话框=/.test(tasksSource) &&
+    /｜按钮=/.test(tasksSource),
+  "旧版只在 hasDialog/marked/error 时打日志，静默分支完全无法排查"
+);
+checkTrue(
+  "领取回读要识别归零/成功态，不能只认「可领取 N」",
+  /function parseClaimState\(/.test(tasksSource) &&
+    /暂无\|没有\|无/.test(tasksSource) &&
+    /领取成功\|兑换成功/.test(tasksSource) &&
+    /confidence: "soft"/.test(tasksSource),
+  "领取成功后卡片变成「已领取 / 暂无可领取」→ after=null → 成功被误判成失败（713→?）"
+);
+checkTrue(
+  "领取回读要轮询，且读不到时返回 unverified 而非「点击后未生效」",
+  /const CLAIM_VERIFY_TRIES = 4/.test(tasksSource) &&
+    /for \(let i = 0; i < CLAIM_VERIFY_TRIES; i\+\+\)/.test(tasksSource) &&
+    /kind: "unverified"/.test(tasksSource) &&
+    /未能核实领取结果/.test(tasksSource) &&
+    /回读验证：/.test(tasksSource) &&
+    /｜页面=/.test(tasksSource),
+  "单帧回读遇到 SPA 异步渲染就报失败；读不到还硬说点击没生效是误导"
+);
+checkTrue(
+  "领取修复有离线回归入口且脚本已入库",
+  JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["test:claim-verify"] ===
+    "node scripts/test-claim-verify.js" &&
+    fs.existsSync(path.join(ROOT, "scripts", "test-claim-verify.js")),
+  "守卫只查源码字符串，没有可执行回归就挡不住行为退化"
+);
+// —— 2026-12-04 P0（服务器余额判据）+ P1（Server Action 实验通道）——
+const p0Cfg = fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8");
+const p0Gc = fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8");
+const p0Types = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8");
+const p0Mock = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8");
+const p0Form = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "SettingsForm.tsx"), "utf8");
+const p0Next = fs.readFileSync(path.join(ROOT, "src", "rewards-next.js"), "utf8");
+const p0Test = fs.readFileSync(path.join(ROOT, "scripts", "test-claim-verify.js"), "utf8");
+checkTrue(
+  "P0 领取结果以服务器余额为主判据，DOM 只作降级",
+  /async function readServerBalance\(/.test(tasksSource) &&
+    /rewardsNext\.fetchDashboard\(ctx\)/.test(tasksSource) &&
+    /availablePoints/.test(tasksSource) &&
+    /resolveClaimOutcome\(before, samples, \{/.test(tasksSource) &&
+    /verifiedBy: "server"/.test(tasksSource) &&
+    /verifiedBy: "dom"/.test(tasksSource),
+  "12-03 的 713→? 就是把 DOM 文本当真值；换成服务器余额才能摆脱页面改版/加载时序"
+);
+checkTrue(
+  "P0 服务器余额没涨时不允许 DOM 冒功",
+  /页面显示已领取，但服务器余额未变化/.test(tasksSource) &&
+    /serverGain\(balanceBefore && balanceBefore\.points, balanceSamples\) > 0/.test(tasksSource),
+  "11-17 真机实证：POST 200 不等于计分；页面说「已领取」也不等于到账"
+);
+checkTrue(
+  "P1 实验开关默认关且四处配置 + 界面同步",
+  /serverAction: false/.test(p0Cfg) &&
+    /serverAction: false/.test(p0Gc) &&
+    /serverAction: boolean/.test(p0Types) &&
+    /serverAction: false/.test(p0Mock) &&
+    /serverAction: Boolean\(v\)/.test(p0Form) &&
+    /claimSchedule\.serverAction === true/.test(tasksSource),
+  "四处缺一 → 旧配置读到 undefined → 白屏；默认必须是关闭"
+);
+checkTrue(
+  "P1 实验通道单轮一次 POST、失败不重发、失败回退页面点击",
+  /async function claimOnceViaServerAction\(/.test(tasksSource) &&
+    /discovery\.actions && discovery\.actions\.reportClaimAllPoints/.test(tasksSource) &&
+    /args: \[\]/.test(tasksSource) &&
+    /dryRun: false/.test(tasksSource) &&
+    /noExperimental: true/.test(tasksSource) &&
+    /本次 POST 不重发/.test(tasksSource),
+  "服务端状态未知时重发风险更大；找不到 action id 或 HTTP 非 2xx 才回退 UI"
+);
+checkTrue(
+  "P1 成败同样用服务器余额复核，acknowledged 只作诊断",
+  /verifyClaimOutcome\(page, ctx, before, balanceBefore, "server-action"\)/.test(tasksSource) &&
+    /function serverActionAcknowledged\(/.test(p0Next) &&
+    /ack=\$\{r\.acknowledged\}/.test(tasksSource),
+  "竞品把 acknowledged=false 当「没有可领取」，偏乐观；我方只认余额变化"
+);
+checkTrue(
+  "P0/P1 有可执行离线回归覆盖两种通道与降级",
+  /依据=server/.test(p0Test) &&
+    /依据=dom/.test(p0Test) &&
+    /通道=server-action/.test(p0Test) &&
+    /服务器余额未变化/.test(p0Test) &&
+    /单轮只发一次 POST/.test(p0Test),
+  "守卫只查源码字符串，没有打桩跑真实路径的回归就挡不住行为退化"
 );
 checkTrue(
   "确认按钮用真实鼠标点击（React/Fluent 不响应纯 DOM click）",
@@ -1262,8 +1367,8 @@ checkTrue(
     /claimSchedule: \{/.test(gcSrcFp2) &&
     /claimSchedule: \{/.test(typesSrcFp2) &&
     /claimSchedule: \{/.test(mockSrcFp2) &&
-    // 三个字段一个都不能少（少一个 → 旧配置加载后 undefined → NaN 传进节流判定）
-    ["mode", "everyDays", "dailyAt"].every(
+    // 四个字段一个都不能少（少一个 → 旧配置加载后 undefined → NaN 传进节流判定）
+    ["mode", "everyDays", "dailyAt", "serverAction"].every(
       (f) =>
         new RegExp(f + ':\\s*').test(cfgSrcFp2) &&
         new RegExp(f + ':\\s*').test(gcSrcFp2) &&
@@ -10191,6 +10296,95 @@ checkTrue(
     "GitHub 加速链全部回到公共 gh-proxy：运行时源码不得再引用停用的自建节点",
     offenders.length === 0,
     `以下文件仍含可执行自建节点：${offenders.join(", ") || "-"} → 更新包/内核下载会打到已被封禁的域名`
+  );
+}
+
+/* ============ 托盘菜单动态化（2026-12-03） ============ */
+{
+  const trayMainSrc = fs.readFileSync(path.join(ROOT, "src/electron-main.js"), "utf8");
+  const trayModuleSrc = fs.readFileSync(path.join(ROOT, "src/tray-menu.js"), "utf8");
+  const trayPkgSrc = fs.readFileSync(path.join(ROOT, "package.json"), "utf8");
+  const setRunningStart = trayMainSrc.indexOf("function setRunning(v)");
+  const setRunningBody = setRunningStart >= 0 ? trayMainSrc.slice(setRunningStart, setRunningStart + 420) : "";
+  checkTrue(
+    "托盘菜单随任务运行态刷新：状态源 taskRunning、开始/停止互斥、IPC 与托盘共用入口",
+    /const busy = !!taskRunning/.test(trayModuleSrc) &&
+      /enabled: !busy/.test(trayModuleSrc) &&
+      /enabled: busy/.test(trayModuleSrc) &&
+      /function trayToolTip\(taskRunning\)/.test(trayModuleSrc) &&
+      /buildTrayMenuTemplate\(\{\s*taskRunning,/.test(trayMainSrc) &&
+      /function refreshTrayMenu\(\)/.test(trayMainSrc) &&
+      /refreshTrayMenu\(\)/.test(setRunningBody) &&
+      /taskRunning = true;\s*setRunning\(true\);/.test(trayMainSrc) &&
+      /taskRunning = false;\s*setRunning\(false\);/.test(trayMainSrc) &&
+      /ipcMain\.handle\("app:runAll", async \(_e, opts\) => startAllTasks\(opts\)\)/.test(trayMainSrc) &&
+      /ipcMain\.handle\("app:stop", \(\) => stopTasks\(\)\)/.test(trayMainSrc) &&
+      !/function buildTrayMenu\(\)/.test(trayMainSrc) &&
+      fs.existsSync(path.join(ROOT, "scripts/test-tray-menu.js")) &&
+      /"test:tray-menu"/.test(trayPkgSrc),
+    "静态模板 / 状态源误用 running / 漏刷新 / 复制一份闸门逻辑 → 托盘按钮与真实任务状态不一致"
+  );
+}
+
+/* ============ 阻止计算机休眠（2026-12-03） ============ */
+{
+  const sleepMainSrc = fs.readFileSync(path.join(ROOT, "src/electron-main.js"), "utf8");
+  const sleepModSrc = fs.readFileSync(path.join(ROOT, "src/power-save.js"), "utf8");
+  const sleepLaunchSrc = fs.readFileSync(path.join(ROOT, "src/launch.js"), "utf8");
+  const sleepSetupSrc = fs.readFileSync(path.join(ROOT, "src/setup.js"), "utf8");
+  const sleepTypesSrc = fs.readFileSync(path.join(ROOT, "src-renderer/src/types/index.ts"), "utf8");
+  const sleepPreloadSrc = fs.readFileSync(path.join(ROOT, "src/electron-preload.js"), "utf8");
+  const sleepApiSrc = fs.readFileSync(path.join(ROOT, "src-renderer/src/types/electron.d.ts"), "utf8");
+  const sleepSettingsSrc = fs.readFileSync(path.join(ROOT, "src-renderer/src/views/LaunchSettings.tsx"), "utf8");
+  const sleepWizSrc = fs.readFileSync(path.join(ROOT, "src-renderer/src/views/SetupWizard.tsx"), "utf8");
+  const sleepPkgSrc = fs.readFileSync(path.join(ROOT, "package.json"), "utf8");
+  checkTrue(
+    "阻止休眠开关：配置/守卫/API/界面全链路对齐，笔记本选项按 hasBattery 条件显示",
+    /preventSleep: false/.test(sleepLaunchSrc) &&
+      /preventSleepOnlyOnAc: false/.test(sleepLaunchSrc) &&
+      /preventSleep: raw\.preventSleep === true/.test(sleepLaunchSrc) &&
+      /preventSleep: merged\.preventSleep === true/.test(sleepLaunchSrc) &&
+      /preventSleep: false/.test(sleepSetupSrc) &&
+      /preventSleep: raw\.preventSleep === true/.test(sleepSetupSrc) &&
+      (sleepTypesSrc.match(/preventSleepOnlyOnAc: boolean/g) || []).length === 2 &&
+      /function shouldBlockSleep\(/.test(sleepModSrc) &&
+      /createPowerSaveController/.test(sleepModSrc) &&
+      /Win32_Battery/.test(sleepModSrc) &&
+      /windowsHide: true/.test(sleepModSrc) &&
+      /syncSleepGuard\(next\)/.test(sleepMainSrc) &&
+      /syncSleepGuard\(launchCfg\)/.test(sleepMainSrc) &&
+      /p\.preventSleep !== undefined \|\| p\.preventSleepOnlyOnAc !== undefined/.test(sleepMainSrc) &&
+      /ipcMain\.handle\("app:hasBattery"/.test(sleepMainSrc) &&
+      /hasBattery: \(\) => ipcRenderer\.invoke\("app:hasBattery"\)/.test(sleepPreloadSrc) &&
+      /hasBattery\(\): Promise<boolean>/.test(sleepApiSrc) &&
+      /\{hasBattery && \(/.test(sleepSettingsSrc) &&
+      /\{hasBattery && \(/.test(sleepWizSrc) &&
+      /label="阻止计算机休眠"/.test(sleepSettingsSrc) &&
+      /阻止计算机休眠/.test(sleepWizSrc) &&
+      fs.existsSync(path.join(ROOT, "scripts/test-power-save.js")) &&
+      /"test:power-save"/.test(sleepPkgSrc),
+    "漏字段 / 漏接线 / 老配置被补成 true → 开关不起作用或白屏；笔记本选项不能无条件显示"
+  );
+}
+
+/* ============ aria2 进度唯一真源（2026-12-03） ============ */
+{
+  const apSrc = fs.readFileSync(path.join(ROOT, "src/aria2-downloader.js"), "utf8");
+  const apTestSrc = fs.readFileSync(path.join(ROOT, "scripts/test-aria2-progress.js"), "utf8");
+  const apPkgSrc = fs.readFileSync(path.join(ROOT, "package.json"), "utf8");
+  checkTrue(
+    "aria2 进度只认摘要行：禁止用稀疏预分配的文件体积覆盖 loaded，错误文案不含进度残片",
+    !/size > lastProgress\.loaded/.test(apSrc) &&
+      !/loaded: size/.test(apSrc) &&
+      !/const statTimer/.test(apSrc) &&
+      /heartbeatTimer/.test(apSrc) &&
+      /lastProgressAt/.test(apSrc) &&
+      /reportedTotal - 1/.test(apSrc) &&
+      apSrc.includes("|ETA:|CN:\\d|DL:") &&
+      fs.existsSync(path.join(ROOT, "scripts/test-aria2-progress.js")) &&
+      /假满值/.test(apTestSrc) &&
+      /"test:aria2-progress"/.test(apPkgSrc),
+    "把 fs.statSync(dest).size 当已下载字节 → 分片下载进度条在 4%/100% 每秒来回跳"
   );
 }
 

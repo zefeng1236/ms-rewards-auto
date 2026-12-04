@@ -83,7 +83,10 @@ const js = fs.readFileSync(
   path.join(cssDir, assets.find((a) => a.endsWith(".js"))),
   "utf8"
 );
-const exe = fs.statSync(exePath);
+// 源码态只核对源码树，不该要求「当前版本的安装包」已经存在：
+// 开发期 bump 到新版本后还没打包，旧写法无条件 statSync 会让源码自检也直接崩（ENOENT）。
+// 安装包路径/体积/时间只在真正核对 dist 产物时才有意义。
+const exe = useSrc ? null : fs.statSync(exePath);
 const pkgInAsar = JSON.parse(fs.readFileSync(path.join(outDir, "package.json"), "utf8"));
 
 const strip = (s) => s.replace(/\s+/g, "");
@@ -116,8 +119,8 @@ const ruleHas = (selA, selB, decl) => {
 };
 const result = {
   exeName: path.basename(exePath),
-  exeBytes: exe.size,
-  exeTime: exe.mtime.toISOString(),
+  exeBytes: exe ? exe.size : null,
+  exeTime: exe ? exe.mtime.toISOString() : null,
   assets,
   htmlRefsOk: assets.every((a) => html.includes(a)),
   asarHasAll: assets.every(has),

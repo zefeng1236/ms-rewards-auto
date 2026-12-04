@@ -126,6 +126,8 @@ export interface AppConfig {
      * ≥ 此值就立刻领掉。设为 0 关闭这道补领。
      */
     threshold: number;
+    /** 实验：改走 reportClaimAllPoints Server Action 领取（默认 false，失败回退页面点击） */
+    serverAction: boolean;
   };
   /**
    * 桌面应用专属任务的触发方式（2026-11-19，仅桌面版生效）。
@@ -862,6 +864,10 @@ export interface LaunchConfig {
   launchDelay: number;
   /** 关闭主窗口的行为：ask=每次询问 / tray=退出到托盘 / exit=完全退出 */
   closeAction: CloseAction;
+  /** 阻止计算机休眠（powerSaveBlocker / prevent-app-suspension） */
+  preventSleep: boolean;
+  /** 仅在插电时阻止休眠；有电池的设备才显示该选项，用电池时自动放开 */
+  preventSleepOnlyOnAc: boolean;
 }
 
 /** 首次启动向导状态（对应主进程 setup.json） */
@@ -878,6 +884,10 @@ export interface SetupState {
   autoLaunch: boolean;
   /** 开机自启时是否隐藏到托盘 */
   launchToTray: boolean;
+  /** 初始是否阻止计算机休眠（由主进程同步到 launch.json） */
+  preventSleep: boolean;
+  /** 初始是否「仅在插电时生效」 */
+  preventSleepOnlyOnAc: boolean;
 }
 
 /**

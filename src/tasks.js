@@ -1,6 +1,8 @@
 const logger = require("./logger");
 const { httpRequest } = require("./http");
 const rewards = require("./rewards");
+// Next.js RSC 数据层：领取结果改以服务器余额为准（P0），并提供 Server Action 实验通道（P1）
+const rewardsNext = require("./rewards-next");
 const notify = require("./notify");
 const cancel = require("./cancel");
 const browser = require("./browser");
@@ -674,6 +676,196 @@ async function readPendingPoints(page) {
   }
 }
 
+/* ===== 领取结果回读（2026-12-03 修「713→?」把成功误判成失败） ===== */
+
+const CLAIM_VERIFY_TRIES = 4;
+const CLAIM_VERIFY_INTERVAL = 1500;
+
+/**
+ * 从页面文本解析「可领取」状态 —— 纯函数，离线回归可直接驱动。
+ *
+ * 旧实现只有 /可领取…数字/ 一条路：领取成功后卡片变成「已领取 / 暂无可领取的积分」
+ * 甚至整块消失，就读成 null → 明明领到了却报「点击后未生效（713→?）」。
+ * 现在把三种情况分开：
+ *   pending  有数字（含 0）
+ *   zero     明确归零 / 成功文案
+ *   ?        读不到（页面还在加载、未登录、跳到别的页）—— 绝不冒充成功
+ *
+ * zero 分 explicit / soft 两档：「领取成功 / 暂无可领取」可以直接定案；
+ * 只出现「已领取」这种弱信号要连续两次采样一致才算，避免命中历史文案。
+ */
+function parseClaimState(text) {
+  const t = String(text || "").replace(/\s+/g, " ");
+  const m = /可领取[^0-9]{0,20}([\d,]{1,9})/.exec(t);
+  if (m) {
+    const points = Number(m[1].replace(/,/g, ""));
+    return { points, zero: points === 0, confidence: "explicit", state: points === 0 ? "zero" : "pending" };
+  }
+  if (/(暂无|没有|无)[^，。；!！]{0,10}可领取|领取成功|兑换成功|领取完成|已全部领取|All claimed/i.test(t)) {
+    return { points: 0, zero: true, confidence: "explicit", state: "zero" };
+  }
+  if (/已领取|已兑换|\bClaimed\b/i.test(t)) {
+    // 弱信号：可能是「上个月已领取」这类历史文案，不给硬数字，交给
+    // resolveClaimOutcome 要求连续两次采样一致才定案
+    return { points: null, zero: true, confidence: "soft", state: "zero" };
+  }
+  return {
+    points: null,
+    zero: false,
+    confidence: null,
+    state: /可领取/.test(t) ? "loading" : "unknown",
+  };
+}
+
+/** 在页面里读一次状态；顺带带出 URL 与正文片段，失败时用于诊断而不是瞎猜。 */
+async function readClaimState(page) {
+  try {
+    const raw = await page.evaluate(() => ({
+      text: (document.body.innerText || "").slice(0, 20000),
+      url: String(location.href || ""),
+    }));
+    const text = String((raw && raw.text) || "");
+    return {
+      ...parseClaimState(text),
+      url: String((raw && raw.url) || ""),
+      snippet: text.replace(/\s+/g, " ").slice(0, 180),
+    };
+  } catch (e) {
+    return {
+      points: null,
+      zero: false,
+      confidence: null,
+      state: "unknown",
+      url: "",
+      snippet: "",
+      error: String((e && e.message) || e).slice(0, 80),
+    };
+  }
+}
+
+/**
+ * 读一次「服务器余额真值」—— 领取成败的主判据（2026-12-04 P0）。
+ *
+ * 主源 = /api/getuserinfo 的 availablePoints（竞品 getCurrentPoints 同源，
+ * fetchDashboard 自带 flyout 兜底）；失败再退 earn 页 RSC 的 balance。
+ * ⚠️ 绝不拿 DOM 的「可领取 N」当真值：领取成功后那块卡片会变成「已领取」
+ *    甚至整块消失，12-03 日志的 713→? 就是这么来的。
+ */
+async function readServerBalance(ctx) {
+  try {
+    const d = await rewardsNext.fetchDashboard(ctx);
+    const n = Number(d && d.availablePoints);
+    if (d && d.ok && Number.isFinite(n) && n > 0) {
+      return { points: n, source: "getuserinfo/availablePoints" };
+    }
+  } catch {}
+  try {
+    const info = await rewards.getRewardsInfo(ctx);
+    const n = Number(info && info.balance);
+    if (info && info.ok && Number.isFinite(n) && n > 0) {
+      return { points: n, source: "earn/balance" };
+    }
+  } catch {}
+  return { points: null, source: "unavailable" };
+}
+
+function serverGain(before, samples) {
+  if (!Number.isFinite(before)) return 0;
+  const vals = (samples || []).map((s) => s && s.points).filter((n) => Number.isFinite(n));
+  return vals.length ? Math.max(0, Math.max(...vals) - before) : 0;
+}
+
+function bestServerBalance(samples) {
+  const vals = (samples || []).map((s) => s && s.points).filter((n) => Number.isFinite(n));
+  return vals.length ? Math.max(...vals) : null;
+}
+
+/**
+ * 把多次回读样本收敛成领取结论 —— 纯函数。
+ * 优先级：服务器余额增长（硬判据） > DOM 状态（降级路径）。
+ * 服务器读数可用但没涨时，不许 DOM 冒功。
+ */
+function resolveClaimOutcome(before, samples, server = null) {
+  const sBefore = Number.isFinite(server && server.before) ? Number(server.before) : null;
+  const sAfter = Number.isFinite(server && server.after) ? Number(server.after) : null;
+  const gain = sBefore != null && sAfter != null ? sAfter - sBefore : null;
+
+  // ① 服务器余额真的涨了 = 领到了。after 仍按「可领取」口径回填，供上层文案使用
+  if (gain != null && gain > 0) {
+    const after = before != null ? Math.max(0, before - gain) : null;
+    return {
+      kind: "claimed",
+      after,
+      delta: before != null && after != null ? before - after : gain,
+      verifiedBy: "server",
+      reason: `服务器余额 +${gain}`,
+    };
+  }
+
+  const dom = resolveDomClaimOutcome(before, samples);
+  // ② 服务器读数可用却没涨：页面说「已领取」也只能算未核实（接口可能缓存/滞后）
+  if (sBefore != null && sAfter != null) {
+    if (dom.kind === "claimed") {
+      return {
+        kind: "unverified",
+        after: null,
+        delta: null,
+        verifiedBy: "server",
+        reason: "页面显示已领取，但服务器余额未变化",
+      };
+    }
+    return { ...dom, verifiedBy: "server" };
+  }
+  // ③ 服务器读数不可用：退回页面回读（12-03 那套降级逻辑）
+  return { ...dom, verifiedBy: "dom", reason: `服务器余额不可用，${dom.reason}` };
+}
+
+/** DOM 文本回读的收敛（服务器真值不可用时的降级路径）。 */
+function resolveDomClaimOutcome(before, samples) {
+  const list = Array.isArray(samples) ? samples.filter(Boolean) : [];
+  const canClaim = before != null && before > 0;
+  let softHits = 0;
+  let last = null;
+  for (const s of list) {
+    last = s;
+    if (typeof s.points === "number" && Number.isFinite(s.points)) {
+      if (canClaim && s.points < before) {
+        return { kind: "claimed", after: s.points, delta: before - s.points, reason: "可领取分数变小" };
+      }
+      // 数字还没变：可能异步落库，继续等下一轮，别急着判失败
+      continue;
+    }
+    if (s.zero && s.confidence === "explicit" && canClaim) {
+      return { kind: "claimed", after: 0, delta: before, reason: "明确归零/成功文案" };
+    }
+    if (s.zero && s.confidence === "soft" && canClaim) {
+      softHits += 1;
+      if (softHits >= 2) {
+        return { kind: "claimed", after: 0, delta: before, reason: "连续两次成功态" };
+      }
+    }
+  }
+  if (!last) return { kind: "unverified", after: null, delta: null, reason: "没有任何回读样本" };
+  if (typeof last.points === "number" && Number.isFinite(last.points)) {
+    // 连起始分都没读到，就没有「变小」可言，不能凭一个 after 数字下结论
+    if (!canClaim) {
+      return { kind: "unverified", after: last.points, delta: null, reason: "起始「可领取」分没读到，无法比较" };
+    }
+    return {
+      kind: "stalled",
+      after: last.points,
+      delta: before != null ? before - last.points : null,
+      reason: "可领取分数未变化",
+    };
+  }
+  return {
+    kind: "unverified",
+    after: null,
+    delta: null,
+    reason: softHits > 0 ? "只出现一次成功态，未复核" : "回读不到「可领取」数字，也没有成功态",
+  };
+}
+
 /**
  * 确认按钮的匹配规则 —— 单一真源，主文档 / iframe / 落地页三处共用。
  *
@@ -686,9 +878,16 @@ async function readPendingPoints(page) {
  *    strong 明确的领取文案（优先） · weak 通用动作词 · deny 同弹窗里的干扰按钮。
  * 存字符串而不是 RegExp 对象：page.evaluate 的函数体要序列化进浏览器执行，
  * 外部变量只能经参数传递。
+ *
+ * ⚠️ 2026-12-03 用户日志（713→?）补记：weak 里的「兑换」在 Rewards 里**同时是导航词**。
+ *    `findClaimActionInPage` 在检测不到对话框时会把整个 body 当作用域，于是点完「领取」
+ *    等 3 秒若弹窗尚未挂上语义标记，就会命中导航栏「兑换」，日志还写「已确认对话框
+ *    按钮「兑换」」—— 实际点的是导航，积分自然不动（与 2026-11-06 落地页误点同源）。
+ *    现在 weak 只在「真对话框 / iframe 弹窗上下文」放行；整页作用域只认 strong。
  */
 const CLAIM_ACTION_RE = {
   strong: "领取积分|立即领取|确认领取|马上领取|去领取|Claim now|Redeem now",
+  // 「兑换」「确定」「OK」这类泛词只能出现在对话框里，整页作用域不许点
   weak: "领取|确认|确定|继续|兑换|Claim|Redeem|OK|Yes",
   // 「可领取」用于排除整张卡片（文本形如「可领取 2,845 领取」）
   deny: "关闭|取消|返回|赚取|权益说明|了解更多|稍后|Cancel|Close|No\\b|Back|可领取",
@@ -708,6 +907,10 @@ function findClaimActionInPage(re) {
   const strong = new RegExp(re.strong, "i");
   const weak = new RegExp(re.weak, "i");
   const deny = new RegExp(re.deny, "i");
+  // 「兑换 / 确定 / OK」这类泛词只在真对话框、或 iframe 弹窗上下文（allowWeak）里放行。
+  // 整页作用域里它们往往是导航或无关按钮 —— 2026-11-06 与 2026-12-03 两次实测
+  // 都是「日志说已确认对话框按钮「兑换」，积分一分没动」。
+  const allowWeakInPage = re.allowWeak === true;
   // 同一页可能被多次调用（主文档→落地页），先清掉旧标记，别让 .first() 点到上次的
   document.querySelectorAll("[data-msr-confirm]").forEach((el) => el.removeAttribute("data-msr-confirm"));
   const visible = (el) => {
@@ -716,13 +919,17 @@ function findClaimActionInPage(re) {
     return s.display !== "none" && s.visibility !== "hidden" && r.width > 1 && r.height > 1;
   };
   const norm = (el) => (el.innerText || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+  // class 选择器大小写不敏感：Fluent 常用小写 modal / dialog；补 popup / drawer 两类弹层
   const dialogs = Array.from(
     document.querySelectorAll(
-      "[role='dialog'], [aria-modal='true'], dialog[open], [class*='Dialog'], [class*='Modal']"
+      "[role='dialog'], [aria-modal='true'], dialog[open], " +
+        "[class*='dialog' i], [class*='modal' i], [class*='popup' i], [class*='drawer' i]"
     )
   ).filter(visible);
+  const inDialog = dialogs.length > 0;
   // 有对话框就只在对话框里找；没有就把整页当一个作用域（落地页形态）
-  const scopes = dialogs.length ? dialogs : [document.body];
+  const scopes = inDialog ? dialogs : [document.body];
+  const weakAllowed = inDialog || allowWeakInPage;
   const diag = [];
   let best = null;
   for (const scope of scopes) {
@@ -734,16 +941,131 @@ function findClaimActionInPage(re) {
     for (const b of buttons) {
       const t = norm(b);
       if (!t || deny.test(t)) continue;
-      const level = strong.test(t) ? 0 : weak.test(t) ? 1 : 99;
-      if (level === 99) continue;
       // 级别优先（strong 一定压过 weak），同级别里文本越短越像按钮本身
+      const level = strong.test(t) ? 0 : weakAllowed && weak.test(t) ? 1 : 99;
+      if (level === 99) continue;
       const score = level * 10000 + t.length;
-      if (!best || score < best.score) best = { el: b, text: t, score };
+      if (!best || score < best.score) best = { el: b, text: t, score, level };
     }
   }
-  if (!best) return { marked: false, text: "", hasDialog: dialogs.length > 0, diag };
+  if (!best) {
+    return { marked: false, text: "", hasDialog: inDialog, inPage: !inDialog, level: null, diag };
+  }
   best.el.setAttribute("data-msr-confirm", "1");
-  return { marked: true, text: best.text.slice(0, 20), hasDialog: dialogs.length > 0, diag };
+  return {
+    marked: true,
+    text: best.text.slice(0, 20),
+    hasDialog: inDialog,
+    inPage: !inDialog,
+    level: best.level === 0 ? "strong" : "weak",
+    diag,
+  };
+}
+
+/**
+ * 领取结果验证（P0 统一出口）：服务器余额为主判据，DOM 文本只作降级与诊断。
+ *
+ * @param {object|null} page P1 通道可以不带页面；此时只采服务器余额
+ * @param {string} channel "ui" | "server-action" —— 写进日志，便于真机 A/B 对照
+ */
+async function verifyClaimOutcome(page, ctx, before, balanceBefore, channel = "ui") {
+  if (page) {
+    if (!/rewards\.bing\.com/i.test(page.url())) {
+      await page
+        .goto("https://rewards.bing.com/dashboard", { waitUntil: "domcontentloaded", timeout: 60000 })
+        .catch(() => {});
+    } else {
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+    }
+  }
+  await sleep(3000);
+  const samples = [];
+  const balanceSamples = [];
+  for (let i = 0; i < CLAIM_VERIFY_TRIES; i++) {
+    const s = page
+      ? await readClaimState(page)
+      : { points: null, zero: false, confidence: null, state: "unknown" };
+    samples.push(s);
+    // 服务器余额只在首尾两帧读：fetchDashboard 可能要起浏览器通道，别每帧一次
+    if (i === 0 || i === CLAIM_VERIFY_TRIES - 1) {
+      balanceSamples.push(await readServerBalance(ctx));
+    }
+    // 服务器确认到账就提前收口；DOM 归零不再提前 break，要等服务器真值
+    if (serverGain(balanceBefore && balanceBefore.points, balanceSamples) > 0) break;
+    if (i < CLAIM_VERIFY_TRIES - 1) await sleep(CLAIM_VERIFY_INTERVAL);
+  }
+  const serverAfter = bestServerBalance(balanceSamples);
+  const outcome = resolveClaimOutcome(before, samples, {
+    before: balanceBefore && balanceBefore.points,
+    after: serverAfter,
+  });
+  const lastSample = samples[samples.length - 1] || {};
+  logger.log(
+    "🎁",
+    `回读验证：${samples.map((s) => (s.points === null ? (s.zero ? "零" : "?") : s.points)).join("/")}` +
+      `｜余额=${(balanceBefore && balanceBefore.points) ?? "?"}→${serverAfter ?? "?"}` +
+      `｜依据=${outcome.verifiedBy}｜通道=${channel}｜结论=${outcome.kind}` +
+      `｜URL=${String(lastSample.url || "").slice(0, 80)}` +
+      `｜页面=${String(lastSample.snippet || "").slice(0, 120)}`
+  );
+  const after = outcome.after;
+  const delta = before != null && after != null ? before - after : null;
+  if (outcome.kind === "claimed") {
+    return { kind: "claimed", before, after, delta, verifiedBy: outcome.verifiedBy, channel, reason: outcome.reason };
+  }
+  if (outcome.kind === "stalled") {
+    return { kind: "stalled", before, after, verifiedBy: outcome.verifiedBy, channel, reason: outcome.reason };
+  }
+  return {
+    kind: "unverified",
+    before,
+    after: null,
+    error: outcome.reason,
+    verifiedBy: outcome.verifiedBy,
+    channel,
+  };
+}
+
+/**
+ * P1 实验通道：直接调 reportClaimAllPoints（竞品做法），默认关闭。
+ *
+ * ⚠️ 三条纪律：
+ *  ① 单轮只发一次 POST，服务端状态未知时绝不重发（account-safety 同款）；
+ *  ② 只有「没发现 action id / HTTP 非 2xx」才回退 UI 点击，避免重复领取；
+ *  ③ 成败一律交给 verifyClaimOutcome 用服务器余额复核，acknowledged 只作诊断。
+ */
+async function claimOnceViaServerAction(ctx, opts, page, before) {
+  const balanceBefore = await readServerBalance(ctx);
+  logger.log("🎁", `服务器余额基线：${balanceBefore.points ?? "读取失败"}（${balanceBefore.source}｜实验通道）`);
+  let discovery;
+  try {
+    discovery = await rewardsNext.discoverActions(ctx);
+  } catch (e) {
+    discovery = { ok: false, reason: String((e && e.message) || e).slice(0, 100), actions: {} };
+  }
+  const actionId = discovery.ok && discovery.actions && discovery.actions.reportClaimAllPoints;
+  if (!actionId) {
+    logger.warn(
+      `🎁 实验通道未发现 reportClaimAllPoints（${discovery.reason || "bundle 未暴露具名 action"}），回退页面点击`
+    );
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
+  const r = await rewardsNext.reportServerAction(ctx, {
+    actionId,
+    args: [],
+    url: `${rewardsNext.REWARDS}/earn`,
+    tree: rewardsNext.routerStateTree("earn"),
+    dryRun: false,
+  });
+  logger.log(
+    "🎁",
+    `实验通道已上报 reportClaimAllPoints｜HTTP ${r.status}｜ack=${r.acknowledged}｜字节=${r.bodyBytes}`
+  );
+  if (!r.ok) {
+    logger.warn("🎁 实验通道上报未成功，回退页面点击（本次 POST 不重发）");
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
+  return verifyClaimOutcome(page, ctx, before, balanceBefore, "server-action");
 }
 
 /**
@@ -779,6 +1101,17 @@ async function claimOnce(ctx, opts = {}) {
     if (threshold > 0 && before != null && before < threshold) {
       return { kind: "below", before, threshold };
     }
+
+    // P1：实验开关默认关；开启时走独立通道，失败才回退 UI 点击。
+    // ⚠️ 必须放在读基线之前：实验通道自己会取一次基线，重复读会把「余额增长」吃掉。
+    const cfgForClaim = (ctx.config && typeof ctx.config.get === "function" ? ctx.config.get() : {}) || {};
+    if (cfgForClaim.claimSchedule && cfgForClaim.claimSchedule.serverAction === true && !opts.noExperimental) {
+      return await claimOnceViaServerAction(ctx, opts, page, before);
+    }
+
+    // P0：领取前先取服务器余额基线，成败以它的增长为准，不再拿 DOM 文本当真值
+    const balanceBefore = await readServerBalance(ctx);
+    logger.log("🎁", `服务器余额基线：${balanceBefore.points ?? "读取失败"}（${balanceBefore.source}）`);
 
     /**
      * 选「领取」按钮必须选**最精确、面积最小**的那个（2026-11-04 修，2026-11-05 补强）。
@@ -944,17 +1277,23 @@ async function claimOnce(ctx, opts = {}) {
       }
     }
     confirmResult.clicked = confirmClicked;
-    if (confirmResult.hasDialog || confirmResult.marked || confirmResult.error) {
-      logger.log(
-        "🎁",
-        confirmClicked
-          ? `已确认对话框按钮「${confirmResult.text}」`
-          : `出现对话框但没找到确认按钮：${confirmResult.error || "（按钮清单见下）"}` +
-            `｜候选=${(confirmResult.diag || []).length}` +
-            `｜按钮=${JSON.stringify((confirmResult.diag || []).flatMap((d) => d.buttons).slice(0, 10))}`
-      );
-      await sleep(3000);
-    }
+    // 无条件记录确认环节：旧版只在 hasDialog/marked/error 时打日志，
+    // 「没检测到对话框 + 一个按钮都没命中」会整段静默，排查时无从判断确认环节跑没跑。
+    // diag 里的按钮清单是定位「误点导航栏兑换」的唯一线索，成功分支也要打出来。
+    const actionDiag =
+      `｜对话框=${confirmResult.hasDialog ? "是" : "否"}` +
+      `｜匹配=${confirmResult.level || "未命中"}` +
+      `｜候选=${(confirmResult.diag || []).length}` +
+      `｜按钮=${JSON.stringify((confirmResult.diag || []).flatMap((d) => d.buttons).slice(0, 10))}`;
+    logger.log(
+      "🎁",
+      confirmClicked
+        ? `已确认对话框按钮「${confirmResult.text}」` +
+            `${confirmResult.inPage ? "（页面内，非对话框）" : ""}${actionDiag}`
+        : `未找到确认按钮：${confirmResult.error || ""}${actionDiag}`
+    );
+    // 没发生任何点击时不必空等 3 秒，直接进 iframe / 落地页兜底
+    if (confirmClicked || confirmResult.hasDialog || confirmResult.error) await sleep(3000);
 
     /**
      * 兜底：确认对话框有时嵌在 **iframe** 里（Rewards 的兑换弹窗就是这种）。
@@ -965,8 +1304,12 @@ async function claimOnce(ctx, opts = {}) {
       for (const frame of page.frames()) {
         if (frame === page.mainFrame()) continue;
         try {
-          // 与主文档共用同一份匹配规则；命中后同样用真实鼠标点击
-          const inFrame = await frame.evaluate(findClaimActionInPage, CLAIM_ACTION_RE);
+          // iframe 本身就是弹窗上下文：这里允许 weak 泛词（弹层未必带 dialog 语义标记），
+          // 而主文档 / 落地页的整页作用域只允许 strong，避免点到导航栏「兑换」。
+          const inFrame = await frame.evaluate(findClaimActionInPage, {
+            ...CLAIM_ACTION_RE,
+            allowWeak: true,
+          });
           if (inFrame.marked) {
             await frame
               .locator('[data-msr-confirm="1"]')
@@ -1023,21 +1366,10 @@ async function claimOnce(ctx, opts = {}) {
     }
 
     /**
-     * 验证：回 dashboard 重新读「可领取」。
-     * 只有数字真的变小才算领到 —— 点了不等于领到，这一步是判据。
+     * 验证统一走 verifyClaimOutcome（P0）：服务器余额增长才算领到，
+     * DOM 文本只在服务器读数不可用时降级使用；结果带 verifiedBy / channel 便于 A/B。
      */
-    if (!/rewards\.bing\.com/i.test(page.url())) {
-      await page
-        .goto("https://rewards.bing.com/dashboard", { waitUntil: "domcontentloaded", timeout: 60000 })
-        .catch(() => {});
-    } else {
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
-    }
-    await sleep(4500);
-    const after = await readPendingPoints(page);
-    const delta = before != null && after != null ? before - after : null;
-    if (delta && delta > 0) return { kind: "claimed", before, after, delta };
-    return { kind: "stalled", before, after };
+    return await verifyClaimOutcome(page, ctx, before, balanceBefore, "ui");
   } catch (e) {
     if (e && e.isAbort) throw e;
     return { kind: "error", error: String((e && e.message) || e).slice(0, 160) };
@@ -1080,6 +1412,17 @@ async function taskClaimNow(ctx) {
     } else if (r.kind === "none") {
       logger.info("🎁 手动检查：当前没有待领取的积分");
       result = { ok: true, gained: 0, message: "当前没有待领取的积分" };
+    } else if (r.kind === "unverified") {
+      // 回读不到数字 ≠ 点击没生效。领取成功后卡片可能变成「已领取」或整块消失，
+      // 页面也可能被重定向到登录页 —— 这时硬报「点击后未生效」是误导（2026-12-03 日志）。
+      const reason = `未能核实领取结果（${String(r.error || "回读不到可领取分数")}）`;
+      logger.warn(`🎁 ${reason}；请到 Rewards 页面核对积分，本轮不计为成功`);
+      result = {
+        ok: false,
+        gained: 0,
+        message: `${reason}，请到 Rewards 页面核对积分`,
+        error: reason,
+      };
     } else {
       const reason = r.kind === "stalled"
         ? `点击后未生效（${r.before ?? "?"}→${r.after ?? "?"}）`
@@ -1189,13 +1532,17 @@ async function taskClaimRewards(ctx) {
   const reason =
     r.kind === "stalled"
       ? `点击后未生效（${r.before ?? "?"}→${r.after ?? "?"}）`
-      : String(r.error || "未知原因").slice(0, 100);
+      : r.kind === "unverified"
+        ? `未能核实领取结果（${String(r.error || "回读失败")}）`
+        : String(r.error || "未知原因").slice(0, 100);
   state.get().lastClaimFailedDate = todayNum;
   state.get().lastClaimFailReason = reason;
   state.save();
   const diag = r.kind === "stalled"
     ? "；通常是领取按钮没点中（点到整张卡片）或确认对话框没认出来，请查本轮 🎁 候选清单/对话框日志"
-    : "";
+    : r.kind === "unverified"
+      ? "；请查本轮 🎁 回读验证行（URL / 页面片段），看是不是回到了登录页或页面还没加载出来"
+      : "";
   logger.warn(`🎁 领取未成功：${reason}${diag}。已记录，明天再试。`);
   return { status: "error", error: reason };
 }
@@ -1271,12 +1618,18 @@ async function taskClaimByThreshold(ctx, opts = {}) {
 
   // 阈值检查失败**不写 lastClaimFailedDate**：那是定时入口的状态，
   // 让它写会把「定时领取」也一并挡掉，两个入口就又耦合上了。
-  const reason = r.kind === "stalled" ? `点击后未生效（${r.before ?? "?"}→${r.after ?? "?"}）` : String(r.error || "未知原因").slice(0, 100);
+  const reason = r.kind === "stalled"
+    ? `点击后未生效（${r.before ?? "?"}→${r.after ?? "?"}）`
+    : r.kind === "unverified"
+      ? `未能核实领取结果（${String(r.error || "回读失败")}）`
+      : String(r.error || "未知原因").slice(0, 100);
   // 把「点了但没涨分」的原因说清：不是积分没到账，而是点击/确认环节没走通。
   // 下一轮日志里有候选清单和对话框按钮清单，可以直接对照定位。
   const diag = r.kind === "stalled"
     ? "；通常是领取按钮没点中（点到整张卡片）或确认对话框没认出来，请查本轮 🎁 候选清单/对话框日志"
-    : "";
+    : r.kind === "unverified"
+      ? "；请查本轮 🎁 回读验证行（URL / 页面片段）"
+      : "";
   logger.warn(`🎁 阈值补领（${when}）未成功：${reason}${diag}`);
   return { status: "error", error: reason };
 }
@@ -1973,4 +2326,15 @@ module.exports = {
   // 确认按钮匹配：导出供门禁/打桩断言驱动（函数体可序列化后投进真实页面执行）
   findClaimActionInPage,
   CLAIM_ACTION_RE,
+  // 领取结果回读（2026-12-03 修 713→?）：纯函数导出供离线回归直接驱动
+  parseClaimState,
+  resolveClaimOutcome,
+  readClaimState,
+  // P0 服务器余额判据 / P1 实验通道（2026-12-04）
+  resolveDomClaimOutcome,
+  readServerBalance,
+  serverGain,
+  bestServerBalance,
+  verifyClaimOutcome,
+  claimOnceViaServerAction,
 };

@@ -423,6 +423,15 @@ function questRouterStateTree(questId) {
 
 /* ==================== 上报（默认 dryRun） ==================== */
 
+/**
+ * RSC flight 响应里的 `1:true` 行 = 服务端已 resolve 这个 action。
+ * 只是「请求被接受」的证据，**不等于积分到账** —— 判成败仍要复核服务器余额。
+ * 竞品同判据；抽成纯函数便于离线回归。
+ */
+function serverActionAcknowledged(text) {
+  return /^\d+:true\s*$/m.test(String(text || ""));
+}
+
 async function reportServerAction(ctx, opts = {}) {
   const {
     actionId, args = [], url = `${REWARDS}/dashboard`, tree = routerStateTree("dashboard"),
@@ -460,7 +469,13 @@ async function reportServerAction(ctx, opts = {}) {
   const ok = r.status >= 200 && r.status < 300;
   // 只清 actionId 缓存，不重发本次请求：服务端状态未知时重复上报风险更大。
   if (!ok) resetActionCache();
-  return { dryRun: false, status: r.status, ok, bodyBytes: String(r.text || "").length };
+  return {
+    dryRun: false,
+    status: r.status,
+    ok,
+    acknowledged: serverActionAcknowledged(r.text),
+    bodyBytes: String(r.text || "").length,
+  };
 }
 
 module.exports = {
@@ -486,4 +501,5 @@ module.exports = {
   routerStateTree,
   questRouterStateTree,
   reportServerAction,
+  serverActionAcknowledged,
 };

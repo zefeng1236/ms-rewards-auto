@@ -118,6 +118,8 @@ export interface ElectronApi {
   // ---- 启动与托盘 ----
   getLaunch(): Promise<LaunchConfig>;
   setLaunch(patch: Partial<LaunchConfig>): Promise<LaunchConfig>;
+  /** 是否存在电池（笔记本）；Web / 探测失败恒为 false，用于决定是否显示「仅在插电时生效」 */
+  hasBattery(): Promise<boolean>;
   /** 关闭窗口「每次询问」选项卡的选择；remember=true 时存为默认关闭行为 */
   closeChoice(choice: Exclude<CloseAction, "ask">, remember: boolean): Promise<{ ok: boolean }>;
   /** 主进程拦截到关闭请求且行为为「每次询问」时推送；返回退订函数 */

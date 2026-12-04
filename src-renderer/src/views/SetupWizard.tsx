@@ -127,9 +127,12 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
   // 避免页脚与页内流程各判各的（下载进度归页内，放行条件归页脚，必须同源）。
   // 初值 false：启用且尚未下载完成时不允许点「开始使用」。Web 版无此页，恒 true。
   const [fpCanProceed, setFpCanProceed] = useState(IS_WEB ? true : false);
+  // 是否检测到电池（笔记本）：只有笔记本才在个性化页多显示「仅在插电时生效」
+  const [hasBattery, setHasBattery] = useState(false);
 
   useEffect(() => {
     api.getSetup().then(setState).catch(() => setState(null));
+    api.hasBattery().then(setHasBattery).catch(() => setHasBattery(false));
   }, []);
 
   if (!state) return null;
@@ -180,6 +183,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
               liquidGlass={state.liquidGlass}
               autoLaunch={state.autoLaunch}
               launchToTray={state.launchToTray}
+              preventSleep={state.preventSleep}
+              preventSleepOnlyOnAc={state.preventSleepOnlyOnAc}
+              hasBattery={hasBattery}
               onChange={(p) => void patch(p)}
             />
           )}
@@ -856,11 +862,18 @@ function PagePersonalize({
   liquidGlass,
   autoLaunch,
   launchToTray,
+  preventSleep,
+  preventSleepOnlyOnAc,
+  hasBattery,
   onChange,
 }: {
   liquidGlass: boolean;
   autoLaunch: boolean;
   launchToTray: boolean;
+  preventSleep: boolean;
+  preventSleepOnlyOnAc: boolean;
+  /** 检测到电池（笔记本）才显示「仅在插电时生效」 */
+  hasBattery: boolean;
   onChange: (p: Partial<SetupState>) => void;
 }) {
   return (
@@ -920,6 +933,43 @@ function PagePersonalize({
               开机自启时不弹出主窗口，只在托盘后台待命；关闭开机自启后此项自动失效。
             </span>
           </button>
+
+          <button
+            type="button"
+            className={`wz-opt${preventSleep ? " on" : ""}`}
+            onClick={() => onChange({ preventSleep: !preventSleep })}
+          >
+            <span className="wz-opt-main">
+              <strong>阻止计算机休眠</strong>
+              <span className="wz-switch" data-on={preventSleep ? "1" : "0"}>
+                <span className="wz-knob" />
+              </span>
+            </span>
+            <span className="wz-opt-sub">
+              挂机跑任务时让系统保持唤醒，不自动睡眠；只阻止休眠，不阻止屏幕关闭。之后可在「启动与托盘」里随时修改。
+            </span>
+          </button>
+
+          {/* 只有检测到电池（笔记本）才多给这一项；台式机没有「用电池」的状态，显示它只会误导 */}
+          {hasBattery && (
+            <button
+              type="button"
+              className={`wz-opt${preventSleepOnlyOnAc ? " on" : ""}${preventSleep ? "" : " off"}`}
+              disabled={!preventSleep}
+              onClick={() => preventSleep && onChange({ preventSleepOnlyOnAc: !preventSleepOnlyOnAc })}
+            >
+              <span className="wz-opt-main">
+                <strong>仅在插电时生效</strong>
+                <span className="wz-switch" data-on={preventSleepOnlyOnAc ? "1" : "0"}>
+                  <span className="wz-knob" />
+                </span>
+              </span>
+              <span className="wz-opt-sub">
+                检测到本机有电池：开启后用电池时自动放开阻止休眠，避免耗光电量；插回电源后自动恢复。
+                需先开启上方「阻止计算机休眠」。
+              </span>
+            </button>
+          )}
         </>
       )}
     </div>

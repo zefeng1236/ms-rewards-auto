@@ -32,7 +32,7 @@ const DEFAULT_CONFIG: AppConfig = {
   downloader: { engine: "aria2", aria2Connections: 8 },
   tasks: { sign: true, appCheckIn: true, read: true, daily: true, promos: true, claim: false, search: true, desktopApp: false },
   // 定期收取积分节奏 —— 必须与 config.js / global-config.js / types 逐字段对齐
-  claimSchedule: { mode: "threshold", everyDays: 7, dailyAt: "09:00", threshold: 300 },
+  claimSchedule: { mode: "threshold", everyDays: 7, dailyAt: "09:00", threshold: 300, serverAction: false },
   // 桌面任务触发方式 —— 必须与 config.js / global-config.js / types 逐字段对齐
   desktopTask: { mode: "notify", idleMinutes: 5, missAutoRun: false },
   region: { lock: true, ipProvider: "bing" },
@@ -302,6 +302,8 @@ const DEFAULT_LAUNCH = {
   launchToTray: false,
   launchDelay: 10,
   closeAction: "ask" as const,
+  preventSleep: false,
+  preventSleepOnlyOnAc: false,
 };
 
 let mockLaunch: LaunchConfig = { ...DEFAULT_LAUNCH };
@@ -314,6 +316,8 @@ let mockSetup: SetupState = {
   liquidGlass: true,
   autoLaunch: false,
   launchToTray: false,
+  preventSleep: false,
+  preventSleepOnlyOnAc: false,
 };
 
 // 保险库：预览模式只模拟状态流转，不做任何真实加密
@@ -468,6 +472,8 @@ export function createMockApi(): ElectronApi {
       mockLaunch = { ...mockLaunch, ...patch };
       return mockLaunch;
     },
+    // 预览模式按台式机处理（不显示「仅在插电时生效」）
+    hasBattery: async () => false,
     // 预览模式：选择不上报，弹窗组件自己负责收尾
     closeChoice: async () => ({ ok: true }),
     onClosePrompt: () => () => {},

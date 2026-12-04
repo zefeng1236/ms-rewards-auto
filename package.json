@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.17.7",
+  "version": "0.17.8",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -31,6 +31,7 @@
     "test:presence": "node scripts/test-desktop-presence.js",
     "test:desktop-toast": "node scripts/test-desktop-toast.js",
     "test:app-checkin": "node scripts/test-app-checkin.js",
+    "test:claim-verify": "node scripts/test-claim-verify.js",
     "test:daily-quota": "node scripts/test-daily-quota.js",
     "test:desktop-log-context": "node scripts/test-desktop-log-context.js",
     "test:desktop-idle-ui": "node scripts/test-desktop-idle-ui.js",
@@ -41,6 +42,8 @@
     "test:force-run": "node scripts/test-force-run.js",
     "test:keep-alive": "node scripts/test-keep-alive.js",
     "test:mobile-quota": "node scripts/test-mobile-quota.js",
+    "test:tray-menu": "node scripts/test-tray-menu.js",
+    "test:power-save": "node scripts/test-power-save.js",
     "verify:pack": "node scripts/verify-pack.js",
     "verify:release": "node scripts/verify-release.js",
     "verify:release:selftest": "node scripts/verify-release-selftest.js",
@@ -48,6 +51,7 @@
     "test:aria2-latest": "node scripts/test-aria2-latest.js",
     "test:aria2-default": "node scripts/test-aria2-default.js",
     "test:aria2-runtime": "node scripts/test-aria2-runtime.js",
+    "test:aria2-progress": "node scripts/test-aria2-progress.js",
     "bump": "node scripts/bump-version.js",
     "clean:assets": "node scripts/clean-assets.js"
   },

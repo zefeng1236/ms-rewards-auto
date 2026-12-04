@@ -535,6 +535,15 @@ export function SettingsForm({
               }
             />
           )}
+          <SwitchField
+            label="用服务器接口领取（对照实验）"
+            badge="实验性功能"
+            hint="默认关闭。开启后改走 Rewards 的 Server Action 上报，不再点页面按钮；找不到接口或上报失败会自动回退页面点击。成败一律以服务器余额为准。仅用于 A/B 对照，普通使用请保持关闭"
+            checked={sched.serverAction === true}
+            onChange={(v) =>
+              onChange({ claimSchedule: { serverAction: Boolean(v) } } as DeepPartial<AppConfig>)
+            }
+          />
         </div>
       </Section>
 
