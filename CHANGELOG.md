@@ -4,9 +4,7 @@
 
 ## 0.17.8
 
-> **状态：开发中，尚未打 tag / 发布 Release。** 本节记录 0.17.7 之后进入 main 的改动；安装包与镜像以正式发版为准，最新正式版仍是 0.17.7。
-
-发布日期：待定 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.8.exe`
+发布日期：2026-12-04 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.8.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.17.8`（`latest` 同步推送）。
 
 ### 领取积分可靠性
 
