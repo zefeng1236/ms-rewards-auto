@@ -8,6 +8,11 @@ const riskSignals = require("./risk-signals");
 const nextActivities = require("./rewards-activities");
 const desktopCircuit = require("./desktop-circuit");
 const desktopRuntime = require("./desktop-runtime");
+// 桌面任务自动运行时间段（2026-12-14）：定时/空闲自动路径共用
+const desktopWindow = require("./desktop-window");
+const codeMark = require("./code-mark");
+// 桌面任务收尾：只关本轮 open_in_app 拉起的新浏览器窗口
+const desktopBrowserCleanup = require("./desktop-browser-cleanup");
 const tasks = require("./tasks");
 const plugins = require("./plugins");
 const pluginRules = require("./plugin-rules");
@@ -190,6 +195,17 @@ async function runDesktopTaskInner(ctx, opts = {}) {
     const idleMinutes = desktopRuntime.normalizeIdleMinutes(dt.idleMinutes);
 
     if (!opts.forceDesktop) {
+      // 自动运行时间段（2026-12-14）：段外定时任务轮也不跑桌面任务。
+      // deferred 让熔断不把它算作失效（与 manual / notify 的 modeSkip 同款）。
+      const win = desktopWindow.desktopWindowAllows(dt.activeWindow, new Date());
+      if (!win.allowed) {
+        return {
+          status: "skip",
+          deferred: true,
+          modeSkip: "运行时间段",
+          reason: `不在自动运行时间段（${win.reason}），桌面任务暂不执行`,
+        };
+      }
       // 共享冷却：空闲触发器与账户定时都可能进来，防止同一台机器短时间双跑。
       if (desktopRuntime.desktopInCooldown(Date.now())) {
         return { status: "skip", deferred: true, reason: "桌面任务近期已执行（冷却中），稍后再试" };
@@ -223,7 +239,23 @@ async function runDesktopTaskInner(ctx, opts = {}) {
       }
     }
 
-    const result = await plugin.module.run(ctx, rules, { onLog: (m) => logger.info(m) });
+    // 任务前先记一份浏览器窗口基线：收尾只关「本轮新拉起」的进程主窗口，
+    // 绝不碰用户原有窗口/标签页（见 desktop-browser-cleanup.js 安全边界）。
+    const browserBaseline = await desktopBrowserCleanup.snapshot().catch(() => []);
+    let result;
+    try {
+      result = await plugin.module.run(ctx, rules, { onLog: (m) => logger.info(m) });
+    } finally {
+      // 无论成功 / 失败 / 取消都要收尾，别让 open_in_app 拉起的浏览器窗口残留
+      try {
+        const closed = await desktopBrowserCleanup.closeNew(browserBaseline);
+        if (closed.length) {
+          logger.info(`桌面任务收尾：已关闭本轮拉起的浏览器窗口（PID ${closed.join(",")}）`);
+        }
+      } catch (e) {
+        logger.warn(`桌面任务收尾关闭浏览器窗口失败（不影响任务结果）: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
 
     // 用户要求：所有方案执行完都要结束 Rewards 进程。真正跑过（非开关关闭/闸门延后）
     // 才记冷却并 stop()；stop() 对未运行的应用是空操作，安全。
@@ -368,6 +400,8 @@ async function runOnce(ctxRaw, opts = {}) {
 
   logger.setTag(`[${ctx.name}]`);
   logger.info(`===== 开始运行账户「${ctx.name}」 =====`);
+  // 代码改动标识：同版本号内改过核心逻辑时，靠这行区分跑的是哪份代码（见 code-mark.js）
+  logger.info(`代码标识: ${codeMark.CODE_MARK}`);
   // 跨天先清零每日累计字段，否则昨天的 signPoint/readPoint/promosPoint 会继续累加
   if (state.resetIfNewDay()) {
     logger.info("检测到新的一天，已重置每日积分累计");

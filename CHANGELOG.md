@@ -2,6 +2,31 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
+## 0.17.9
+
+> **状态：开发中，尚未打 tag / 发布 Release。** 本节记录 0.17.8 之后进入 main 的改动；安装包与镜像以正式发版为准，最新正式版仍是 0.17.8。
+
+发布日期：2026-12-15 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.9.exe`
+
+### 网络出口：绕过代理执行任务 + TUN 适配
+
+- 新增设置页「网络出口」区：代理模式三态（`auto` 跟随系统 / `direct` 绕过代理 / `proxy` 只用指定代理），默认 `auto` **完全不改变既有浏览器行为**；`direct` 才给任务浏览器加 `--no-proxy-server`，`proxy` 用指定地址并覆盖用户自设的代理启动参数。
+- 新增 `src/net-egress.js`：参考 `yetone/magpie` 的代理决策优先级、Windows Internet Options 解析、环回/内网强制直连、TUN fake-ip 段识别与 IPv4 回退判据；探测失败一律 fail-open。`tunAware` 识别 Clash/Mihomo 等虚拟网卡与 `198.18.0.0/15` fake-ip 段，并让底层下载链强制 IPv4。
+- **诚实边界**：TUN 在系统三层接管路由时，`direct` 只绕开系统代理设置，不保证绕开虚拟网卡出口；日志的「网络出口」诊断行会写明这一点，不改系统路由、不需要管理员权限。
+
+### 桌面任务
+
+- 新增自动运行时间段（`desktopTask.activeWindow`）：仅在设定时间段内允许桌面应用专属任务自动运行，闸门放在 30 秒巡检定时器最前端，段外连闲置检测、通知限流结算、通知探针都不启动；支持跨午夜，手动执行按钮不受限制。
+- 新增代码改动标识 `codeMark`（`MMDD-HHMM-主题`），在每轮任务入口与后台守护启动处各打一行，日志里可直接确认跑的是哪版核心逻辑。
+- 桌面任务收尾清理：任务前记浏览器进程基线，收尾只对**新增 PID** 优雅关窗，绝不碰用户原有窗口与标签页；系统浏览器只开新标签页时不发任何关窗命令。实机三场景验证过不误关。
+- 签到「今日已签」辅助判据改用 `Asia/Shanghai`，修掉东八区 0–8 点把今天算成昨天；本地按天账本仍是主判据。
+- 禁止 `browser.js` 使用 `storageState`，把竞品 12-04 的「Playwright storageState 会闪外站 origin」结论做成自检护栏。
+
+### 守卫与回归
+
+- 新增 `test:desktop-window` / `test:desktop-browser-cleanup` / `test:net-egress`；selfcheck 守卫扩到 1265 项，新增守卫均用注入旧值做过反例验证（含反例暴露的假绿/假红修正）。
+- `test:app-checkin` 补东八区用例；`test:claim-verify` 与 `test-desktop-window` 在上一版基础上继续扩场景。
+
 ## 0.17.8
 
 发布日期：2026-12-04 · Windows 安装包 `MS-Rewards-Auto-Setup-0.17.8.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.17.8`（`latest` 同步推送）。

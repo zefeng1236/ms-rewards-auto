@@ -147,6 +147,17 @@ export interface AppConfig {
      * 关 = 触发限流后只停止弹窗；开 = 触发限流时改为自动执行一次（仍不弹窗）。
      */
     missAutoRun: boolean;
+    /**
+     * 自动运行时间段（2026-12-14，默认关 = 不限制）。开启后段外不启动闲置检测 /
+     * 通知 / 自动执行；手动执行按钮不受限。start 晚于 end 表示跨午夜。
+     */
+    activeWindow: {
+      enabled: boolean;
+      /** 开始时刻（HH:MM），含 */
+      start: string;
+      /** 结束时刻（HH:MM），不含 */
+      end: string;
+    };
   };
   region: {
     lock: boolean;
@@ -238,6 +249,19 @@ export interface AppConfig {
   goals: {
     enable: boolean;
     items: GoalItem[];
+  };
+  /**
+   * 网络出口（2026-12-15）：任务流量是否绕过系统代理。
+   * auto/direct/proxy 三态；tunAware 只识别 TUN 与 fake-ip 并启用 IPv4 优先。
+   * ⚠️ 四处对齐：config.js / global-config.js / 本文件 / api/mock.ts。
+   */
+  network: {
+    /** auto=跟随系统 | direct=绕过代理执行任务 | proxy=只用指定代理 */
+    proxyMode: "auto" | "direct" | "proxy";
+    /** proxy 模式的代理地址，空串表示未配置 */
+    proxyUrl: string;
+    /** TUN 模式适配（识别 fake-ip + IPv4 优先），不改变系统路由 */
+    tunAware: boolean;
   };
   /** 浏览器（登录授权 / 领取奖品要走真实页面） */
   browser: {

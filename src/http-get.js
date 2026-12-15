@@ -18,6 +18,9 @@ const https = require("https");
 const http = require("http");
 const { Readable } = require("stream");
 const { pinnedLookup } = require("./fast-hosts");
+// TUN 适配（2026-12-15）：浏览器打开时探测一次出口，这里复用结论决定是否强制 IPv4。
+// net-egress 只依赖 Node 内置模块，不会形成循环依赖。
+const netEgress = require("./net-egress");
 
 /** 最多跟几跳重定向（GitHub 实际 1 跳；留余量防循环） */
 const MAX_REDIRECTS = 5;
@@ -79,6 +82,10 @@ function requestOnce(url, opts) {
       // 首字节超时自己管：req.setTimeout 在拿到响应头后就不再适合，
       // 因为大文件的body 传输可能长时间静默（那是空闲超时的职责）
     };
+    // TUN 吞 IPv6 出口时（magpie v4fallback 同款症状）强制 tcp4；未探测到 TUN 时
+    // 不写 family，Node 保持默认解析行为，零影响。
+    const rt = netEgress.runtimeRequestOptions();
+    if (rt.node.family === 4) reqOpts.family = 4;
     if (o.timeoutMs) {
       reqOpts.timeout = o.timeoutMs;
     }

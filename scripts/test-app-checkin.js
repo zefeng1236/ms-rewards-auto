@@ -374,6 +374,20 @@ async function main() {
     assert.equal(gRunnerOrder(oldOrder), false);
   });
 
+  await test("⑬ 东八区签到日：北京时间 0:00–8:00 不再串到前一天", async () => {
+    const { cstDateKey } = require(path.join(ROOT, "src", "rewards.js"));
+    assert.equal(cstDateKey("2026-12-13T18:00:00Z"), "2026-12-14", "北京 12-14 02:00");
+    assert.equal(cstDateKey("2026-12-14T02:00:00Z"), "2026-12-14", "北京 12-14 10:00");
+    assert.equal(cstDateKey("2026-12-14T18:00:00Z"), "2026-12-15", "北京 12-15 02:00");
+    assert.equal(cstDateKey(""), "", "空串不能当成今天");
+    assert.ok(cstDateKey("0001-01-01T00:00:00Z"), "服务器恒 0001-01-01 时不能抛");
+    const utc = (v) => new Date(v).toISOString().slice(0, 10);
+    assert.notEqual(
+      cstDateKey("2026-12-13T18:00:00Z"), utc("2026-12-13T18:00:00Z"),
+      "东八区与 UTC 在这段必须不同，否则等于没修"
+    );
+  });
+
   console.log(lines.join("\n"));
   console.log(`\napp-checkin: ${lines.length - failed}/${lines.length} PASS`);
 }

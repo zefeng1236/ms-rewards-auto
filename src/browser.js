@@ -7,6 +7,8 @@ const stealth = require("./stealth");
 const globalConfig = require("./global-config");
 const fpBrowser = require("./fingerprint-browser");
 const cancel = require("./cancel");
+const netEgress = require("./net-egress");
+const { execFile } = require("node:child_process");
 
 const ROOT = path.join(__dirname, "..");
 
@@ -197,6 +199,25 @@ function extraChromiumArgs() {
     .filter(Boolean);
 }
 
+/**
+ * 出口探测的 PowerShell 执行器（只读）：失败返回空串，调用方一律 fail-open。
+ * ⚠️ 不用 reg.exe（本机安全策略拉黑），走 Get-ItemProperty 读 Internet Options。
+ */
+function runPowerShellProbe(command) {
+  return new Promise((resolve) => {
+    const exe = process.env.WINDIR
+      ? path.join(process.env.WINDIR, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+      : "powershell.exe";
+    try {
+      execFile(exe, ["-NoProfile", "-NonInteractive", "-Command", command],
+        { timeout: 12000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        (err, stdout) => resolve(err ? "" : String(stdout || "")));
+    } catch {
+      resolve("");
+    }
+  });
+}
+
 /** Chromium 是否已就绪 */
 function isChromiumReady() {
   // Docker 式纯环境拟真浏览器场景：镜像里没有 apt chromium / Playwright 自带 Chromium，
@@ -278,6 +299,33 @@ async function openContext(ctx, headless, opts) {
       ...(headless ? [] : ["--start-maximized"]),
     ],
   };
+  // 网络出口（2026-12-15，参考 magpie netproxy / netguard）：任务浏览器是否绕开系统代理，
+  // 以及 TUN 识别 + IPv4 优先。探测失败一律 fail-open，绝不擅自改变既有代理行为。
+  const netCfg = ((ctx && ctx.config && typeof ctx.config.get === "function" ? ctx.config.get() : {}) || {}).network || {};
+  try {
+    const egress = await netEgress.resolveEgress(netCfg, {
+      // 可注入：离线回归用假探针，避免为测出口决策去跑真实 PowerShell
+      run: (opts && typeof opts.egressRun === "function") ? opts.egressRun : runPowerShellProbe,
+      // 关掉 TUN 适配时给空输入，跳过 Get-NetAdapter/Get-NetRoute 探测
+      tunInput: netCfg.tunAware === false ? { adapters: [], routes: [] } : undefined,
+    });
+    netEgress.setRuntimeEgress(egress);
+    const egressArgs = netEgress.chromiumArgs(egress.decision);
+    if (egressArgs.length) {
+      // 用户自设 MS_REWARDS_CHROMIUM_ARGS 里若带代理参数，本功能决策优先：
+      // 两个 --proxy-server 并存时 Chromium 取后者，必须先移除再追加。
+      const overridden = launchOpts.args.filter((a) => /^--proxy-server=|^--proxy-bypass-list=/.test(a));
+      if (overridden.length) {
+        launchOpts.args = launchOpts.args.filter((a) => !overridden.includes(a));
+        logger.warn(`出口策略覆盖了自设的 Chromium 代理参数: ${overridden.join(",")}`);
+      }
+      launchOpts.args.push(...egressArgs);
+    }
+    logger.info(`网络出口: ${egress.diagnostic}`);
+  } catch (e) {
+    netEgress.setRuntimeEgress(null);
+    logger.warn(`网络出口探测失败，保持既有代理行为: ${String((e && e.message) || e).slice(0, 80)}`);
+  }
   if (isFp) {
     // GPU 进程在容器里起不来时 WebGL 会整个不可用（GL_VENDOR = Disabled /
     // BindToCurrentSequence failed），而"桌面浏览器没有 WebGL"是最顶级的机器人特征：

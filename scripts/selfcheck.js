@@ -1398,7 +1398,7 @@ checkTrue(
     /desktopTask: \{/.test(gcSrcFp2) &&
     /desktopTask: \{/.test(typesSrcFp2) &&
     /desktopTask: \{/.test(mockSrcFp2) &&
-    ["mode", "idleMinutes", "missAutoRun"].every(
+    ["mode", "idleMinutes", "missAutoRun", "activeWindow"].every(
       (f) =>
         new RegExp(f + ':\\s*').test(cfgSrcFp2) &&
         new RegExp(f + ':\\s*').test(gcSrcFp2) &&
@@ -1419,6 +1419,103 @@ checkTrue(
     /missAutoRun:\s*false/.test(gcSrcFp2) &&
     /desktopTask:\s*\{[^\n]*missAutoRun:\s*false/.test(mockSrcFp2),
   "默认值漂移 → 全局与账户初始不一致；默认必须 notify / 5 分钟，且「1小时内多次未响应弹窗自动运行」必须默认关闭（用户明确要求）"
+);
+// —— 2026-12-14 桌面任务「自动运行时间段」——
+const dwWindowSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-window.js"), "utf8");
+const emSrcWindow = fs.readFileSync(path.join(ROOT, "src", "electron-main.js"), "utf8");
+const runnerSrcWindow = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+checkTrue(
+  "桌面任务时间段闸门是纯函数：注入固定 now、支持跨午夜、默认不启用不限制",
+  /function desktopWindowAllows\(raw, now = new Date\(\)\)/.test(dwWindowSrc) &&
+    /w\.startMin < w\.endMin/.test(dwWindowSrc) &&
+    /m >= w\.startMin \|\| m < w\.endMin/.test(dwWindowSrc) &&
+    /if \(!w\.enabled\)/.test(dwWindowSrc) &&
+    /startMin == null \|\| w\.endMin == null \|\| w\.startMin === w\.endMin/.test(dwWindowSrc),
+  "断言「某时刻应该运行」必须传固定 now；跨午夜窗与配置无效回落都要有确定性规则"
+);
+checkTrue(
+  "时间段闸门挡在 30 秒巡检定时器最前端（段外连闲置检测都不启动）",
+  (() => {
+    const a = emSrcWindow.indexOf("const timer = setInterval");
+    const b = emSrcWindow.indexOf("desktopNotifyGuardState.settle", a);
+    if (a < 0 || b < 0) return false;
+    const seg = emSrcWindow.slice(a, b);
+    return seg.includes("desktopWindow.desktopWindowAllows") && seg.includes("if (!win.allowed) return;");
+  })(),
+  "闸门放进 watcher.tick() 就晚了：限流结算 / readUserIdleMinutes / notify 探针都会照跑"
+);
+checkTrue(
+  "定时任务轮与空闲授权也过时间段闸门，forceDesktop 手动执行不受限",
+  (() => {
+    const a = runnerSrcWindow.indexOf("if (!opts.forceDesktop)");
+    const b = runnerSrcWindow.indexOf("共享冷却", a);
+    if (a < 0 || b < 0) return false;
+    const seg = runnerSrcWindow.slice(a, b);
+    return seg.includes("desktopWindow.desktopWindowAllows") && /modeSkip:\s*"运行时间段"/.test(seg);
+  })() &&
+    /executeDesktopIdleRun[\s\S]{0,700}?desktopWindow\.desktopWindowAllows/.test(emSrcWindow) &&
+    /activeWindow: dt\.activeWindow/.test(emSrcWindow),
+  "只在巡检定时器挡住不够：定时轮、段内发通知段外点授权、配置透传都要覆盖"
+);
+checkTrue(
+  "时间段四处默认值一致、界面有入口、且有可执行离线回归",
+  /activeWindow: \{ enabled: false, start: "09:00", end: "23:00" \}/.test(cfgSrcFp2) &&
+    /activeWindow: \{ enabled: false, start: "09:00", end: "23:00" \}/.test(gcSrcFp2) &&
+    /activeWindow: \{ enabled: false, start: "09:00", end: "23:00" \}/.test(mockSrcFp2) &&
+    /activeWindow:\s*\{/.test(typesSrcFp2) &&
+    /仅在设定时间段内自动运行/.test(formSrcFp2) &&
+    JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["test:desktop-window"] ===
+      "node scripts/test-desktop-window.js" &&
+    fs.existsSync(path.join(ROOT, "scripts", "test-desktop-window.js")),
+  "四处缺一 → 旧配置读到 undefined → 白屏；只查源码字符串没有打桩回归挡不住行为退化"
+);
+// —— 2026-12-14 借鉴竞品 26.12.10.1 的 P0 / P2 ——
+const codeMarkSrc = fs.readFileSync(path.join(ROOT, "src", "code-mark.js"), "utf8");
+const runnerSrcForMark = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+const emSrcForMark = fs.readFileSync(path.join(ROOT, "src", "electron-main.js"), "utf8");
+checkTrue(
+  "代码改动标识存在，且每轮任务与后台守护两条路径都输出（不靠日志特征猜版本）",
+  /const CODE_MARK = "\d{4}-\d{4}-[a-z0-9-]+"/.test(codeMarkSrc) &&
+    /代码标识: \$\{codeMark\.CODE_MARK\}/.test(runnerSrcForMark) &&
+    /代码标识: \$\{codeMark\.CODE_MARK\}/.test(emSrcForMark),
+  "同版本号内改过核心逻辑、日志却完全一样 → 用户导出的日志无从判断跑的是哪份代码"
+);
+checkTrue(
+  "会话恢复不得用 Playwright storageState（外站 origin 会逐个 goto，地址栏闪外站）",
+  !/storageState/.test(browserSrcFp2),
+  "竞品 12-04 终局实证：官方 storageState() 保存/恢复对每个 origin 无条件 gotoImpl，" +
+    "服务器收不到请求但地址栏照样显示该域名；我方用 newContext + addCookies 即可"
+);
+checkTrue(
+  "签到「今日已签」按东八区自然日，本地按天账本仍是主判据",
+  /function cstDateKey\(/.test(rewardsSrc) &&
+    /timeZone: "Asia\/Shanghai"/.test(rewardsSrc) &&
+    /cstDateKey\(updated\) === cstDateKey\(new Date\(\)\)/.test(rewardsSrc) &&
+    /本地按天账本/.test(rewardsSrc),
+  "UTC 日期在北京时间 0:00–8:00 会把「今天」算成昨天；主判据不能换成服务器 last_updated"
+);
+// —— 2026-12-14 桌面任务收尾清理浏览器 + 主窗口判据原则 ——
+const cleanupSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-browser-cleanup.js"), "utf8");
+const desktopAppSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-app.js"), "utf8");
+checkTrue(
+  "桌面任务收尾只关本轮新增浏览器窗口：差值判据 + 优雅关窗 + 失败不关",
+  /function diffWindows\(/.test(stripJsComments(cleanupSrc)) &&
+    /CloseMainWindow/.test(stripJsComments(cleanupSrc)) &&
+    !/taskkill|Stop-Process/.test(stripJsComments(cleanupSrc)) &&
+    /绝不碰用户原有窗口|绝不碰用户窗口/.test(cleanupSrc) &&
+    /desktopBrowserCleanup\.snapshot\(\)/.test(stripJsComments(runnerSrcForMark)) &&
+    /desktopBrowserCleanup\.closeNew\(browserBaseline\)/.test(stripJsComments(runnerSrcForMark)) &&
+    JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["test:desktop-browser-cleanup"] ===
+      "node scripts/test-desktop-browser-cleanup.js" &&
+    fs.existsSync(path.join(ROOT, "scripts", "test-desktop-browser-cleanup.js")),
+  "按窗口标题猜标签页、或 taskkill 用户浏览器进程，都会误关用户正在看的页面"
+);
+checkTrue(
+  "主窗口判定走主窗口标记、popup 只关新开窗口（OS 级 windowId 硬判据的等价实现）",
+  /__msRewardsIsMainWindow === true/.test(desktopAppSrc) &&
+    /if \(popup !== page\) await popup\.close\(\)/.test(desktopAppSrc),
+  "竞品用 OS 级 windowId 排除独立外站窗口；我方 popup 是应用窗口池复用页，" +
+    "改成按 URL 关窗口会破坏「真实点击才计分」链路（dmreload=1）"
 );
 {
   const idleRuntimeSrc = fs.readFileSync(path.join(ROOT, "src", "desktop-runtime.js"), "utf8");
@@ -5006,6 +5103,10 @@ const DOC_IP_ALLOW = [
   /^169\.254\./,
   // RFC5737 文档保留段（示例专用，就是给文档用的）
   /^192\.0\.2\./, /^198\.51\.100\./, /^203\.0\.113\./,
+  // RFC2544 基准测试保留段 198.18.0.0/15：IANA 保留、不可能出现在公网路由，
+  // 也是 Clash/Mihomo TUN 的 fake-ip 段（0.17.9 网络出口功能要在文档里写明）。
+  // 放行的是协议常量，不是某台机器的真实地址；同段见 magpie netguard.specialNets。
+  /^198\.18\./, /^198\.19\./,
   // Google 公共 DNS：本就在 RIPE 公开广播、无隐私问题，
   // 而且是「演示 IP」的事实标准写法（用户 2026-10-09 明确要求示例统一用它）。
   /^8\.8\.8\.8$/, /^8\.8\.4\.4$/,
@@ -10385,6 +10486,79 @@ checkTrue(
       /假满值/.test(apTestSrc) &&
       /"test:aria2-progress"/.test(apPkgSrc),
     "把 fs.statSync(dest).size 当已下载字节 → 分片下载进度条在 4%/100% 每秒来回跳"
+  );
+}
+
+/* ============ 网络出口：绕过代理执行任务 + TUN 适配（2026-12-15） ============ */
+{
+  const neCfg = fs.readFileSync(path.join(ROOT, "src", "config.js"), "utf8");
+  const neGlobal = fs.readFileSync(path.join(ROOT, "src", "global-config.js"), "utf8");
+  const neTypes = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "types", "index.ts"), "utf8");
+  const neMock = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "api", "mock.ts"), "utf8");
+  const neMod = fs.readFileSync(path.join(ROOT, "src", "net-egress.js"), "utf8");
+  const neModCode = stripJsComments(neMod);
+  const neBrowser = fs.readFileSync(path.join(ROOT, "src", "browser.js"), "utf8");
+  const neHttp = fs.readFileSync(path.join(ROOT, "src", "http-get.js"), "utf8");
+  const neForm = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "SettingsForm.tsx"), "utf8");
+  const nePkg = fs.readFileSync(path.join(ROOT, "package.json"), "utf8");
+  const neTest = fs.readFileSync(path.join(ROOT, "scripts", "test-net-egress.js"), "utf8");
+
+  checkTrue(
+    "network 段四处字段一致（config / global-config / types / mock）",
+    /network:\s*\{/.test(neCfg) && /network:\s*\{/.test(neGlobal) &&
+      /network:\s*\{/.test(neTypes) && /network:\s*\{/.test(neMock) &&
+      ["proxyMode", "proxyUrl", "tunAware"].every(
+        (f) =>
+          new RegExp(f + ":\\s*").test(neCfg) &&
+          new RegExp(f + ":\\s*").test(neGlobal) &&
+          new RegExp(f + "\\??:\\s*").test(neTypes) &&
+          new RegExp(f + ":\\s*").test(neMock)
+      ) &&
+      /proxyMode:\s*"auto"/.test(neCfg) && /proxyMode:\s*"auto"/.test(neGlobal) &&
+      /proxyMode:\s*"auto"/.test(neMock),
+    "四处缺一 → 旧配置读到 undefined → 白屏；默认必须 auto（完全保持既有代理行为）"
+  );
+  checkTrue(
+    "出口决策：auto 只诊断不干预，direct 才加 --no-proxy-server，环回/内网强制直连",
+    /chromiumArgs\(decision\)/.test(neModCode) &&
+      /"--no-proxy-server"/.test(neModCode) &&
+      /mode === "auto"/.test(neModCode) &&
+      /环回\/内网主机永不走代理/.test(neModCode) &&
+      /function chooseEgress/.test(neModCode) &&
+      /function matchesBypass/.test(neModCode) &&
+      /parseWindowsProxy/.test(neModCode) &&
+      /auto 保持既有代理行为/.test(neTest) &&
+      /auto 即使检测到环境变量代理也绝不干预/.test(neTest),
+    "auto 若把探测到的环境变量/系统代理写成 --proxy-server，等于静默改变用户既有出口"
+  );
+  checkTrue(
+    "网络出口接线：browser 启动参数 + 失败 fail-open + UI + 回归入口",
+    /require\("\.\/net-egress"\)/.test(neBrowser) &&
+      /netEgress\.resolveEgress\(netCfg/.test(neBrowser) &&
+      /netEgress\.chromiumArgs\(egress\.decision\)/.test(neBrowser) &&
+      /netEgress\.setRuntimeEgress\(egress\)/.test(neBrowser) &&
+      /网络出口探测失败，保持既有代理行为/.test(neBrowser) &&
+      /label="代理模式"/.test(neForm) &&
+      /NETWORK_PROXY_MODE_OPTIONS/.test(neForm) &&
+      /TUN 模式适配（实验性）/.test(neForm) &&
+      /"test:net-egress"/.test(nePkg) &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-net-egress.js")) &&
+      /openContext 打桩 6 例/.test(neTest),
+    "漏接线 → 开关只是摆设；探测失败若不 fail-open 会擅自改用户代理行为"
+  );
+  checkTrue(
+    "TUN 模式适配：fake-ip / 虚拟网卡识别 + IPv4 优先落到底层请求",
+    /FAKE_IP_V4/.test(neModCode) &&
+      /TUN_ADAPTER_RE/.test(neModCode) &&
+      /function detectTun/.test(neModCode) &&
+      /preferIPv4:\s*tun/.test(neModCode) &&
+      /readWindowsTunState/.test(neModCode) &&
+      /runtimeRequestOptions/.test(neModCode) &&
+      /netEgress\.runtimeRequestOptions\(\)/.test(neHttp) &&
+      /reqOpts\.family\s*=\s*4/.test(neHttp) &&
+      /netCfg\.tunAware === false/.test(neBrowser) &&
+      /TUN=/.test(neModCode),
+    "TUN 吞 IPv6 时不强制 IPv4 → 连接被 TUN 接住后在 TLS 阶段静默断开（magpie v4fallback 同款症状）"
   );
 }
 

@@ -80,6 +80,13 @@ const DESKTOP_TASK_MODE_OPTIONS: SelectOption[] = [
   { label: "仅限手动执行（每天 1 次）", value: "manual" },
 ];
 
+/** 网络出口代理模式（2026-12-15）：默认 auto 完全保持既有行为 */
+const NETWORK_PROXY_MODE_OPTIONS: SelectOption[] = [
+  { label: "跟随系统（默认）", value: "auto" },
+  { label: "绕过代理执行任务", value: "direct" },
+  { label: "只用指定代理", value: "proxy" },
+];
+
 const IP_PROVIDER_OPTIONS: SelectOption[] = [  { label: "Bing 首页判定（默认，与MS Rewards 同源）", value: "bing" },
   { label: "ip.sb（备用，全球 CDN、标准国家码）", value: "ipsb" },
   { label: "太平洋 IP 库（国内）", value: "pconline" },
@@ -308,6 +315,13 @@ export function SettingsForm({
   // 一言三件套（开关 / 位置 / 句子类型）已迁去「个性化」菜单——见 appearance 对象。
   // 这里只留推送侧的 hitokotoInPush 开关；不再从 notice 里读 hitokoto/hitokotoPosition/hitokotoTypes。
 
+  // 网络出口（2026-12-15）：旧配置缺 network 段时一律回落 auto，绝不静默改变代理行为
+  const netMode: "auto" | "direct" | "proxy" =
+    value.network?.proxyMode === "direct" || value.network?.proxyMode === "proxy"
+      ? value.network.proxyMode
+      : "auto";
+  const netProxyUrl = String(value.network?.proxyUrl ?? "");
+
   // —— 定期收取积分的节奏（2026-10-06）——
   // ⚠️ 全部经收口后再用：旧配置文件没有 claimSchedule 段，值会是 undefined，
   // 直接进 Number()/正则会得到 NaN → 界面显示空白或 NaN。
@@ -355,6 +369,10 @@ export function SettingsForm({
   })();
   // 2026-11-22：旧配置可能缺 missAutoRun 段，显式 false 才关，未定义一律回落默认「关闭」
   const desktopMissAutoRun = value.desktopTask?.missAutoRun === true;
+  // 2026-12-14：自动运行时间段。旧配置缺字段 → 默认不启用，绝不给老用户静默加限制。
+  const desktopWindowEnabled = value.desktopTask?.activeWindow?.enabled === true;
+  const desktopWindowStart = normalizeHHMM(value.desktopTask?.activeWindow?.start || "09:00");
+  const desktopWindowEnd = normalizeHHMM(value.desktopTask?.activeWindow?.end || "23:00");
 
   return (
     <div className="settings-form">
@@ -452,6 +470,42 @@ export function SettingsForm({
                   } as DeepPartial<AppConfig>)
                 }
               />
+            )}
+            {/* 2026-12-14 用户定：仅在该时间段内允许「自动运行」，段外整条链路不启动。
+                手动执行按钮不受限；开始晚于结束表示跨午夜（如 22:00–06:00）。 */}
+            <SwitchField
+              label="仅在设定时间段内自动运行"
+              hint="默认关闭 = 全天允许。开启后只有在这个时间段内才会做闲置检测、发通知或自动执行桌面任务；段外整条链路不启动。账户详情页的「执行桌面任务」手动按钮不受限制"
+              checked={desktopWindowEnabled}
+              onChange={(v) =>
+                onChange({
+                  desktopTask: { activeWindow: { enabled: v } },
+                } as DeepPartial<AppConfig>)
+              }
+            />
+            {desktopWindowEnabled && (
+              <>
+                <TimeField
+                  label="自动运行开始时刻"
+                  hint="本地时区 24 小时制。含此时刻，到点才允许自动运行与闲置检测"
+                  value={desktopWindowStart}
+                  onChange={(v) =>
+                    onChange({
+                      desktopTask: { activeWindow: { start: normalizeHHMM(v) } },
+                    } as DeepPartial<AppConfig>)
+                  }
+                />
+                <TimeField
+                  label="自动运行结束时刻"
+                  hint="本地时区 24 小时制。不含此时刻，到点即停止所有自动运行与闲置检测。开始晚于结束表示跨午夜"
+                  value={desktopWindowEnd}
+                  onChange={(v) =>
+                    onChange({
+                      desktopTask: { activeWindow: { end: normalizeHHMM(v) } },
+                    } as DeepPartial<AppConfig>)
+                  }
+                />
+              </>
             )}
           </div>
         )}
@@ -604,6 +658,33 @@ export function SettingsForm({
             onChange={(v) => onChange({ region: { ipProvider: v as AppConfig["region"]["ipProvider"] } })}
           />
         </div>
+      </Section>
+
+      <Section title="网络出口" desc="任务流量走哪条出口（参考 magpie 的代理决策与 TUN 识别）">
+        <div className="form-grid">
+          <SelectField
+            label="代理模式"
+            hint="跟随系统 = 保持默认；绕过代理 = 任务浏览器强制不走系统代理与环境变量代理；指定代理 = 只用右侧填的地址"
+            value={netMode}
+            options={NETWORK_PROXY_MODE_OPTIONS}
+            onChange={(v) => onChange({ network: { proxyMode: v as AppConfig["network"]["proxyMode"] } })}
+          />
+          {netMode === "proxy" && (
+            <TextField
+              label="代理地址"
+              hint="http://127.0.0.1:7890 或 socks5://…；不填 scheme 按 http 处理"
+              value={netProxyUrl}
+              placeholder="http://127.0.0.1:7890"
+              onChange={(v) => onChange({ network: { proxyUrl: v } })}
+            />
+          )}
+        </div>
+        <SwitchField
+          label="TUN 模式适配（实验性）"
+          hint="识别 Clash / Mihomo 等 TUN 虚拟网卡与 fake-ip 段，并让下载链强制 IPv4。只做识别与适配，不改系统路由、不需要管理员权限。注意：TUN 在三层接管流量时，「绕过代理」只能绕开系统代理设置，不能保证绕开虚拟网卡出口，请用日志里的出口诊断确认"
+          checked={value.network?.tunAware !== false}
+          onChange={(v) => onChange({ network: { tunAware: v } })}
+        />
       </Section>
 
       <Section title="搜索设置">

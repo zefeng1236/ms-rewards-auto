@@ -33,6 +33,9 @@ const windowsHello = require("./windows-hello");
 const desktopApp = require("./desktop-app");
 const desktopRuntime = require("./desktop-runtime");
 const desktopIdle = require("./desktop-idle");
+// 自动运行时间段闸门（2026-12-14）：段外连闲置检测都不启动
+const desktopWindow = require("./desktop-window");
+const codeMark = require("./code-mark");
 const toastActivation = require("./toast-activation");
 const desktopNotifyGuard = require("./desktop-notify-guard");
 const desktopPresence = require("./desktop-presence");
@@ -1027,6 +1030,8 @@ function desktopIdleConfig() {
           idleMinutes: desktopRuntime.normalizeIdleMinutes(dt.idleMinutes),
           // 1 小时内多次无响应弹窗 → 自动运行（默认关闭；旧配置缺字段回落 false）
           missAutoRun: dt.missAutoRun === true,
+          // 自动运行时间段（默认关 = 不限制），闸门在巡检定时器最前端
+          activeWindow: dt.activeWindow,
           accountId: a.id,
         };
       }
@@ -1051,6 +1056,12 @@ async function executeDesktopIdleRun(authorized) {
   }
   const info = desktopIdleConfig();
   if (!info.enabled || !info.accountId) return;
+  // 通知可能在段内发出、段外才被点开授权；段外一律不跑（账户详情手动按钮不受此限）
+  const win = desktopWindow.desktopWindowAllows(info.activeWindow, new Date());
+  if (!win.allowed) {
+    logger.info(`桌面任务未执行（${win.reason}）`);
+    return;
+  }
   let ctx;
   try {
     ctx = accounts.context(info.accountId);
@@ -1184,6 +1195,13 @@ function startDesktopIdleWatcher() {
     isBusy: () => running,
   });
   const timer = setInterval(() => {
+    /**
+     * ⚠️ 自动运行时间段闸门必须放在这里，不能放进 watcher.tick()：
+     *    段外连「通知限流结算」「readUserIdleMinutes()（会拉起 query.exe）」
+     *    「notify 场景探针」都不该启动（2026-12-14 用户要求）。
+     */
+    const win = desktopWindow.desktopWindowAllows(desktopIdleConfig().activeWindow, new Date());
+    if (!win.allowed) return;
     // 通知挂了 30 分钟还没人理 → 结算成一次「无响应」（只在状态变化时写盘）
     try {
       if (desktopNotifyGuardState.settle(Date.now())) saveDesktopNotifyGuard();
@@ -1222,6 +1240,8 @@ function startBackgroundWork() {
   }
 
   backgroundStarted = true;
+  // 代码改动标识：GUI 与调度两条启动路径都在日志里留一行（见 code-mark.js）
+  logger.info(`代码标识: ${codeMark.CODE_MARK}`);
 
   // 启动自动运行守护（按各账户 schedule 模式循环触发）
   daemonStop = runner.startDaemon({

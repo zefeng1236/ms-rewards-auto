@@ -562,6 +562,25 @@ const DAPI_ME_URL = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=
  *
  * @returns {Promise<{ok:boolean,balance:number,checkedInToday:boolean,checkInProgress:number,streakDays:number,streakUpdated:string}>}
  */
+/**
+ * 东八区（Asia/Shanghai）自然日的 YYYY-MM-DD —— 纯函数，可注入时刻做离线断言。
+ * 用 formatToParts 而不是 `en-CA` 或 `toISOString().slice(0,10)`：前者不受 ICU 区域
+ * 格式差异影响，也避开 UTC 在东八区 0:00–8:00 把「今天」算成昨天。
+ */
+function cstDateKey(v) {
+  const d = v instanceof Date ? v : new Date(v);
+  if (!Number.isFinite(d.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(d);
+    const g = (t) => (parts.find((p) => p.type === t) || {}).value || "";
+    return `${g("year")}-${g("month")}-${g("day")}`;
+  } catch {
+    return "";
+  }
+}
+
 async function getCheckInPro(ctx, token) {
   const fail = { ok: false, balance: 0, checkedInToday: false, checkInProgress: 0, streakDays: 0, streakUpdated: "" };
   if (!token) return fail;
@@ -585,13 +604,15 @@ async function getCheckInPro(ctx, token) {
     const streak = promos.find((x) => x.name === STREAK_PROMO_NAME);
     const at = (card && card.attributes) || {};
     const st = (streak && streak.attributes) || {};
-    // last_updated 是 UTC 时间戳；与当前 UTC 日期比较判「今天是否已签」。
+    // last_updated 是 UTC 时间戳；判「今天是否已签」必须按东八区自然日。
     // ⚠️ 2026-11-29 真机实证：该卡 progress / last_updated **不随 type=103 提交更新**
     // （签到 +5 分、streak +1 之后仍恒 0 / 0001-01-01），故此判据只作辅助；
     // 「今日已签」的主判据是 tasks.taskAppCheckIn 的本地按天账本。
     // 即便判据偏差导致多提交一次，type=103 服务端幂等（重复提交 activity.p=0），不会重复计分。
+    // 2026-12-14 借鉴竞品 26.12.10.1 的 CheckInState：CN 走 Asia/Shanghai；
+    // 旧写法用 UTC 日期会在北京时间 0:00–8:00 把「今天」算成昨天。
     const updated = String(at.last_updated || "");
-    const checkedInToday = updated.slice(0, 10) === new Date().toISOString().slice(0, 10);
+    const checkedInToday = Boolean(updated) && cstDateKey(updated) === cstDateKey(new Date());
     const streakDays = Math.max(0, Number(st.activity_progress) || 0);
     logger.info(
       `会员进度(dapi/me): 连续天数=${streakDays}（更新 ${String(st.last_updated || "无").slice(0, 19)}）；` +
@@ -619,6 +640,7 @@ module.exports = {
   CHECKIN_OFFER_ID,
   STREAK_PROMO_NAME,
   getCheckInPro,
+  cstDateKey,
   READ_OFFER_ID,
   POINTS_PER_ARTICLE,
   LOCK_REGION_LABEL,

@@ -93,6 +93,14 @@ const DEFAULTS = {
     // 1 小时内多次「无响应弹窗」→ 触发限流时改为自动执行一次（默认关闭 = 只停止弹窗）
     // 2026-11-22 用户定，仅 notify 模式有意义；⚠️ 四处对齐见 global-config.js
     missAutoRun: false,
+    /**
+     * 自动运行时间段（2026-12-14 用户定）：默认关 = 不限制。
+     * 开启后仅在此段内允许桌面任务「自动运行」，段外连闲置检测 / 通知限流结算 /
+     * notify 探针都不启动；账户详情页的手动执行按钮不受限。
+     * start > end 表示跨午夜（如 22:00–06:00）；含 start、不含 end。
+     * ⚠️ 四处对齐（config / global-config / types / mock），缺一 → 旧配置白屏。
+     */
+    activeWindow: { enabled: false, start: "09:00", end: "23:00" },
   },
   // 区域设置
   region: {
@@ -216,6 +224,19 @@ const DEFAULTS = {
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
       mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
+  },
+  /**
+   * 网络出口（2026-12-15，参考 yetone/magpie 的 netproxy / netguard 判据）。
+   * ⚠️ 必须与 global-config.js / types/index.ts / api/mock.ts 逐字段对齐。
+   * 默认 auto = 完全保持既有行为；direct 才给任务浏览器加 --no-proxy-server。
+   */
+  network: {
+    // auto=跟随系统/环境变量 | direct=绕过代理执行任务 | proxy=只用指定代理
+    proxyMode: "auto",
+    // proxy 模式下的代理地址（http:// / socks5://；host:port 按 http 处理）
+    proxyUrl: "",
+    // TUN 识别 + IPv4 优先（只做适配与诊断，不改路由 / 不改全局网络设置）
+    tunAware: true,
   },
   // 软件本体更新（0.14.5 起）。
   // ⚠️ 必须与 global-config.js 的 GLOBAL_DEFAULTS.update 逐字段对齐。

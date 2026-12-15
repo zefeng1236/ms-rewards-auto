@@ -34,7 +34,7 @@ const DEFAULT_CONFIG: AppConfig = {
   // 定期收取积分节奏 —— 必须与 config.js / global-config.js / types 逐字段对齐
   claimSchedule: { mode: "threshold", everyDays: 7, dailyAt: "09:00", threshold: 300, serverAction: false },
   // 桌面任务触发方式 —— 必须与 config.js / global-config.js / types 逐字段对齐
-  desktopTask: { mode: "notify", idleMinutes: 5, missAutoRun: false },
+  desktopTask: { mode: "notify", idleMinutes: 5, missAutoRun: false, activeWindow: { enabled: false, start: "09:00", end: "23:00" } },
   region: { lock: true, ipProvider: "bing" },
   search: { span: 30, api: "offline" },
   limits: { random: false, read: 6, promos: 0, search: 6, allowExceed: false },
@@ -79,6 +79,8 @@ const DEFAULT_CONFIG: AppConfig = {
     // mirror / engine 默认值必须与 src/config.js / src/global-config.js 一致（selfcheck 有跨文件守卫）
     fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "cdn.gh-proxy.org" },
   },
+  // 网络出口（2026-12-15）—— 必须与 config.js / global-config.js / types 逐字段对齐
+  network: { proxyMode: "auto", proxyUrl: "", tunAware: true },
   // 软件本体更新（0.14.5 起）—— 必须与 config.js / global-config.js / types 逐字段对齐
   update: { silentDownload: false, lastPromptDate: "", readyVersion: "", readyFile: "", readyBytes: 0, readySha256: "", dismissedVersion: "" },
   // ⚠️ 必须与 src/global-config.js 的 GLOBAL_DEFAULTS.security、types/index.ts 的

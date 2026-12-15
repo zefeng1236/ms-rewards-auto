@@ -67,6 +67,8 @@ const GLOBAL_DEFAULTS = {
     mode: "notify",   // notify（默认）| auto | manual
     idleMinutes: 5, // 空闲多少分钟后触发（1~480，即 1 分钟~8 小时）；manual 模式不看此项
     missAutoRun: false, // 1 小时内多次无响应弹窗 → 自动运行（默认关闭，仅 notify 有意义）
+    // 自动运行时间段（默认关 = 不限制；开启后段外连闲置检测都不启动，跨午夜见 desktop-window.js）
+    activeWindow: { enabled: false, start: "09:00", end: "23:00" },
   },
   region: {
     lock: true,
@@ -158,6 +160,18 @@ const GLOBAL_DEFAULTS = {
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
       mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
+  },
+  /**
+   * 网络出口（2026-12-15，参考 magpie netproxy / netguard 判据）。
+   * ⚠️ 必须与 config.js DEFAULTS.network、types/index.ts AppConfig.network、
+   *    api/mock.ts 同级 network 段逐字段对齐。
+   * auto 是默认：不改变 Chromium 既有代理行为；direct 才绕开系统代理。
+   * tunAware 只识别 TUN / fake-ip 并启用 IPv4 优先，绝不改系统路由（无管理员权限）。
+   */
+  network: {
+    proxyMode: "auto",
+    proxyUrl: "",
+    tunAware: true,
   },
   /**
    * 软件本体更新（0.14.5 起）。
