@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { GlassButton, GlassSegmentedControl, GlassSwitch } from "@ttqtt/liquid-glass-react";
+import { GlassButton, GlassSegmentedControl, GlassSwitch } from "../components/glassKit";
 import { AppCard, Input, Modal, toast } from "../components/liquidGlassCompat";
 import { CommitSlider } from "../components/CommitSlider";
 import { api } from "../api/ipc";
@@ -147,7 +147,7 @@ const BG_SOURCE_TYPES: BgType[] = BG_SOURCES.map((s) => s.type);
  * ⚠️ label/value 必须与 src/hitokoto.js 的 POSITIONS 保持一致（selfcheck 有跨文件守卫）。
  */
 const HITOKOTO_POSITION_OPTIONS = [
-  { label: "左下角侧边栏（贴底部）", value: "sidebar" },
+  { label: "侧边栏（紧跟导航）", value: "sidebar" },
   { label: "右下角（贴底部）", value: "bottomRight" },
   { label: "标题栏（原生窗口标题栏，任务栏可见）", value: "topbar" },
 ];
@@ -173,7 +173,7 @@ const HITOKOTO_TYPE_OPTIONS = [
 ] as const;
 
 export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: () => void }) {
-  const { appearance, patchAppearance } = useAppState();
+  const { appearance, patchAppearance, previewAppearance, clearAppearancePreview } = useAppState();
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
   const [pending, setPending] = useState<{ type: BgType; cat?: BgCategory } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -284,7 +284,8 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
   const onReset = async () => {
     await patchAppearance({
       preset: "normal",
-      mode: "system",
+      // 2026-12-19 起统一深色：重置也写 dark（写 system 会让人误以为还有浅色可跟）
+      mode: "dark",
       opacity: 1,
       accent: "#3b82f6",
       glow: true,
@@ -348,7 +349,10 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
               <input
                 type="color"
                 value={appearance.accent}
-                onChange={(e) => void patchAppearance({ accent: e.target.value })}
+                onChange={(e) => {
+                  previewAppearance({ accent: e.target.value });
+                  void patchAppearance({ accent: e.target.value });
+                }}
                 style={{ width: 44, height: 28, border: "none", background: "none", cursor: "pointer" }}
               />
             </label>
@@ -360,7 +364,10 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
                   className={`swatch ${appearance.accent === c ? "active" : ""}`}
                   style={{ background: c }}
                   title={c}
-                  onClick={() => void patchAppearance({ accent: c })}
+                  onClick={() => {
+                    previewAppearance({ accent: c });
+                    void patchAppearance({ accent: c });
+                  }}
                 />
               ))}
             </div>
@@ -680,9 +687,13 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
               max={40}
               step={1}
               value={blurDraft ?? appearance.bgBlur}
-              onValueChange={(v) => setBlurDraft(v)}
+              onValueChange={(v) => {
+                setBlurDraft(v);
+                previewAppearance({ bgBlur: v }); // 拖动中实时改壁纸模糊，不写盘
+              }}
               onCommit={(v) => {
                 setBlurDraft(null);
+                clearAppearancePreview();
                 void patchAppearance({ bgBlur: v });
               }}
               ariaLabel="背景高斯模糊"
@@ -696,9 +707,13 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
               max={85}
               step={5}
               value={dimDraft ?? Math.round(appearance.bgDim * 100)}
-              onValueChange={(v) => setDimDraft(v)}
+              onValueChange={(v) => {
+                setDimDraft(v);
+                previewAppearance({ bgDim: v / 100 });
+              }}
               onCommit={(v) => {
                 setDimDraft(null);
+                clearAppearancePreview();
                 void patchAppearance({ bgDim: v / 100 });
               }}
               ariaLabel="背景暗化"
@@ -771,9 +786,13 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
                 max={100}
                 step={5}
                 value={opacityDraft ?? Math.round(appearance.opacity * 100)}
-                onValueChange={(v) => setOpacityDraft(v)}
+                onValueChange={(v) => {
+                  setOpacityDraft(v);
+                  previewAppearance({ opacity: v / 100 });
+                }}
                 onCommit={(v) => {
                   setOpacityDraft(null);
+                  clearAppearancePreview();
                   void patchAppearance({ opacity: v / 100 });
                 }}
                 ariaLabel="面板不透明度"
@@ -842,22 +861,28 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
 
               <div style={{ marginTop: 14 }}>
                 <span className="field-label">句子类型</span>
+                {/* 2026-12-19：原来的自绘 .hk-chip 换成官方 GlassButton（真玻璃）。
+                    `hk-chip` 只留作尺寸档（24px 高 / 11.5px 字），外观全交给 GlassLayer。 */}
                 <div className="hk-chips">
-                  <button
-                    type="button"
-                    className={`hk-chip${hitokotoTypes.length === 0 ? " active" : ""}`}
+                  <GlassButton
+                    size="sm"
+                    pull={false}
+                    variant={hitokotoTypes.length === 0 ? "glassProminent" : "glass"}
+                    className="hk-chip"
                     onClick={() => void patchAppearance({ hitokotoTypes: [] })}
                     title="不限类型，全库随机"
                   >
                     全部（不限）
-                  </button>
+                  </GlassButton>
                   {HITOKOTO_TYPE_OPTIONS.map((o) => {
                     const on = hitokotoTypes.includes(o.value);
                     return (
-                      <button
+                      <GlassButton
                         key={o.value}
-                        type="button"
-                        className={`hk-chip${on ? " active" : ""}`}
+                        size="sm"
+                        pull={false}
+                        variant={on ? "glassProminent" : "glass"}
+                        className="hk-chip"
                         onClick={() =>
                           void patchAppearance({
                             hitokotoTypes: on
@@ -871,7 +896,7 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
                         }
                       >
                         {o.label}
-                      </button>
+                      </GlassButton>
                     );
                   })}
                 </div>

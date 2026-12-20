@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { GlassButton, GlassSurface } from "@ttqtt/liquid-glass-react";
+import { GlassButtonGroup, GlassButtonGroupItem } from "./components/glassKit";
 import { createTheme, LiquidGlassConfig, Toaster, toast } from "./components/liquidGlassCompat";
 import { api } from "./api/ipc";
 import { AppStateProvider, useAppState } from "./hooks/useAppState";
@@ -386,26 +386,32 @@ function TopbarActions({ view }: { view: ViewKey }) {
   };
 
   return (
-    <GlassSurface radius={999} material="clear" style={{ display: "flex", gap: 6, padding: 6 }}>
-      <GlassButton variant="glass" controlSize="small" onClick={onRefresh} loading={busy} title="重新读取账户数据">
+    // 官方 Button Group：2–5 个相关动作共用一个玻璃体；组内绝不能嵌 GlassButton。
+    // 旧写法是 GlassSurface + flex gap:6 包多个 GlassButton，正好命中
+    // layout.md "Before you finish" 的两条反模式（gap-1 玻璃按钮 / GlassCard 当布局盒）。
+    <GlassButtonGroup size="sm" material="clear" aria-label="全局操作">
+      <GlassButtonGroupItem
+        onClick={onRefresh}
+        disabled={busy}
+        aria-busy={busy || undefined}
+        title="重新读取账户数据"
+      >
         ⟳ 刷新
-      </GlassButton>
+      </GlassButtonGroupItem>
       {view === "dashboard" && (
-        <GlassButton
-          variant="glass"
-          controlSize="small"
+        <GlassButtonGroupItem
           onClick={onRunAll}
           disabled={running}
           title="依次运行所有已启用账户（遵循「单次执行数量」分批限制）"
         >
           ▶ 运行全部
-        </GlassButton>
+        </GlassButtonGroupItem>
       )}
       {running && (
-        <GlassButton variant="destructive" controlSize="small" onClick={onStop} title="中断当前任务">
+        <GlassButtonGroupItem onClick={onStop} className="text-[var(--danger)]" title="中断当前任务">
           ■ 停止
-        </GlassButton>
+        </GlassButtonGroupItem>
       )}
-    </GlassSurface>
+    </GlassButtonGroup>
   );
 }

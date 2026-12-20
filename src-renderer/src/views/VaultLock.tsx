@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "../components/glassKit";
+import { AstryxCheckbox } from "../components/astryxKit";
 import { toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { clearSavedRecoveryKey, getSavedRecoveryKey, saveRecoveryKeyToBrowser } from "../api/web";
@@ -322,14 +323,10 @@ export function VaultLock({ onUnlocked }: { onUnlocked: () => void }) {
 
               {/* 6 小时免登录（仅 Web 版有会话概念） */}
               {IS_WEB && (
-                <label className="login-remember" title="勾选后 6 小时内打开页面不再要求登录；不勾则关闭浏览器后需重新登录">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(e) => setRemember(e.target.checked)}
-                  />
-                  <span>6 小时内免登录</span>
-                </label>
+                <div className="login-remember" title="勾选后 6 小时内打开页面不再要求登录；不勾则关闭浏览器后需重新登录">
+                  {/* 2026-12-19：裸 checkbox 换成 Astryx CheckboxInput；保留 .login-remember 外壳 */}
+                  <AstryxCheckbox label="6 小时内免登录" checked={remember} onChange={setRemember} />
+                </div>
               )}
 
               {err && <div className="wz-err">{err}</div>}

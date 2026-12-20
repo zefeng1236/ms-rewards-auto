@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { Modal } from "./liquidGlassCompat";
 
 /** 二次确认前的强制冷静期（秒）——用户明确要求 5 秒 */

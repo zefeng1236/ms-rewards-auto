@@ -72,7 +72,10 @@ async function main() {
       assert.strictEqual(keys.length, 1, `${lower} 仍有重复大小写键`);
       assert.strictEqual(keys[0], lower.toUpperCase(), `${lower} 应统一成大写键`);
     }
-    assert.ok(!JSON.stringify(cleaned).includes("7897"), "不得硬编码本机代理端口");
+    // 只检查代理键本身：WorkBuddy 会注入体积很大的 CODEBUDDY_MCP_CONFIG /
+    // Bearer token 等环境变量，其 base64 里偶然出现 "7897" 会让「扫全环境」的写法假红。
+    const proxyEntries = Object.entries(cleaned).filter(([k]) => /proxy/i.test(k));
+    assert.ok(!JSON.stringify(proxyEntries).includes("7897"), "不得硬编码本机代理端口");
   } finally {
     for (const k of envKeys) {
       if (saved[k] === undefined) delete process.env[k];

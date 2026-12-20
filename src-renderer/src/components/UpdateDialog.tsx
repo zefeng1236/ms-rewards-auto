@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
+import { ModalPanel } from "./liquidGlassCompat";
+import { AstryxProgressBar, AstryxSpinner } from "./astryxKit";
 import { CloseButton } from "./CloseButton";
 import { api } from "../api/ipc";
 import { renderNotes } from "../utils/releaseNotes";
@@ -184,7 +186,7 @@ export function UpdateDialog({
         if (e.target === e.currentTarget) onOpenChange(false);
       }}
     >
-      <div className="compat-modal-panel upd-panel">
+      <ModalPanel className="upd-panel">
         {/* 头部：标题 + 频道 pill + 关闭 */}
         <div className="upd-head">
           <span className="upd-title">自动更新</span>
@@ -198,12 +200,11 @@ export function UpdateDialog({
         <div className="upd-body">
           {phase === "downloading" ? (
             <div className="upd-checking">
-              <div className="upd-progress-track">
-                <div
-                  className="upd-progress-bar"
-                  style={{ width: `${Math.max(0, Math.min(100, dlProgress?.pct ?? 0))}%` }}
-                />
-              </div>
+              <AstryxProgressBar
+                label="安装包下载进度"
+                value={Math.max(0, Math.min(100, dlProgress?.pct ?? 0))}
+                isLabelHidden
+              />
               <div className="upd-checking-text">正在下载安装包… {dlProgress?.pct ?? 0}%</div>
               <div className="upd-checking-ver">
                 {fmtBytes(dlProgress?.loaded)} / {fmtBytes(dlProgress?.total)}
@@ -248,7 +249,7 @@ export function UpdateDialog({
             </div>
           ) : checking ? (
             <div className="upd-checking">
-              <div className="upd-spinner" aria-hidden />
+              <AstryxSpinner size="xl" aria-label="正在检查更新" />
               <div className="upd-checking-text">正在检查更新...</div>
               <div className="upd-checking-ver">{runtimeVer}</div>
             </div>
@@ -346,7 +347,7 @@ export function UpdateDialog({
             </>
           )}
         </div>
-      </div>
+      </ModalPanel>
     </dialog>,
     document.body
   );

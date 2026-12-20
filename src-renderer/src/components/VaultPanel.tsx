@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { AppCard, Modal, Tag, toast } from "./liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { passkeyStatus, passkeySupported, passkeyBlockedByIp, registerPasskey } from "../api/passkeyClient";

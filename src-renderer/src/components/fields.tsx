@@ -1,5 +1,82 @@
-import { GlassSwitch } from "@ttqtt/liquid-glass-react";
-import { Input, InputNumber, Select, SelectOption } from "./liquidGlassCompat";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+  GlassSelect,
+  GlassSwitch,
+} from "./glassKit";
+import { AstryxTimeInput } from "./astryxKit";
+import { Input, InputNumber, SelectOption } from "./liquidGlassCompat";
+
+/** 下拉选单分流阈值（用户 2026-12-18 定）：长列表 → GlassSelect，短列表 → GlassDropdownMenu */
+export const GLASS_SELECT_MIN_OPTIONS = 5;
+
+function ChevronDown() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+/**
+ * 短列表下拉（官方 GlassDropdownMenu 包装成表单字段）。
+ * 触发区是官方玻璃按钮（圆角胶囊），菜单项是官方玻璃菜单；选中态右侧打勾。
+ * compact 用于表格行 / 日志栏等紧凑位置（36px 高、不显示上方标签）。
+ */
+export function GlassChoiceMenu({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+  compact,
+  hideLabel,
+  placeholder = "请选择",
+}: {
+  label: string;
+  value?: string;
+  options: SelectOption[];
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  compact?: boolean;
+  hideLabel?: boolean;
+  placeholder?: string;
+}) {
+  const current = options.find((o) => o.value === value);
+  return (
+    <div className={compact ? "glass-choice-inline" : "glass-choice-field"}>
+      {!hideLabel && <span className="field-label">{label}</span>}
+      <GlassDropdownMenu>
+        <GlassDropdownMenuTrigger
+          className={"glass-choice-trigger" + (compact ? " is-compact" : "")}
+          aria-label={label}
+          disabled={disabled}
+        >
+          <span className="glass-choice-value">{current ? current.label : placeholder}</span>
+          <ChevronDown />
+        </GlassDropdownMenuTrigger>
+        <GlassDropdownMenuContent align="start" className="glass-choice-content">
+          {options.map((opt) => (
+            <GlassDropdownMenuItem
+              key={opt.value}
+              disabled={opt.disabled}
+              onSelect={() => onChange(opt.value)}
+            >
+              <span className="glass-choice-item-label">{opt.label}</span>
+              {opt.value === value && (
+                <span className="glass-choice-check" aria-hidden="true">
+                  ✓
+                </span>
+              )}
+            </GlassDropdownMenuItem>
+          ))}
+        </GlassDropdownMenuContent>
+      </GlassDropdownMenu>
+    </div>
+  );
+}
 
 /** 带说明文字的开关行 */
 export function SwitchField({
@@ -100,7 +177,12 @@ export function NumberField({
   );
 }
 
-/** 下拉选择 */
+/**
+ * 下拉选择（2026-12-18 全面玻璃化，用户定）：
+ *   选项 ≥5 项（长列表）→ 官方 GlassSelect（带滚动列表的 combobox）
+ *   选项 ≤4 项（短列表）→ 官方 GlassDropdownMenu（选项少时菜单更轻）
+ * 旧 `glass` 开关已不需要：分流由选项数自动决定，调用方不用逐处标记。
+ */
 export function SelectField({
   label,
   hint,
@@ -114,10 +196,20 @@ export function SelectField({
   options: SelectOption[];
   onChange: (v: string) => void;
 }) {
+  const longList = options.length >= GLASS_SELECT_MIN_OPTIONS;
   return (
     <div className="field-block">
-      <span className="field-label">{label}</span>
-      <Select value={value} options={options} onChange={onChange} size="sm" />
+      {longList ? (
+        <GlassSelect
+          label={label}
+          value={value}
+          options={options}
+          onValueChange={(v) => onChange(v ?? "")}
+          className="glass-select-field"
+        />
+      ) : (
+        <GlassChoiceMenu label={label} value={value} options={options} onChange={onChange} />
+      )}
       {hint && <div className="hint">{hint}</div>}
     </div>
   );
@@ -153,8 +245,8 @@ export function TextField({
 
 /**
  * 时间输入（HH:mm）。
- * 直接用原生 input[type=time]：库的 TimePicker 走 Date 对象往返，
- * 而配置文件里存的就是 "HH:mm" 字符串，原生控件少一层转换。
+ * 旧库 TimePicker 走 Date 对象往返且已弃用；2026-12-17 起按「kit 缺件用 Astryx」
+ * 的分工改走 Astryx TimeInput，值域仍是配置里的 "HH:mm" 字符串（ISOTimeString）。
  */
 export function TimeField({
   label,
@@ -170,11 +262,11 @@ export function TimeField({
   return (
     <div className="field-block">
       {label && <span className="field-label">{label}</span>}
-      <input
-        className="lg-time"
-        type="time"
+      <AstryxTimeInput
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange}
+        label={label || "时间"}
+        isLabelHidden={!!label}
       />
       {hint && <div className="hint">{hint}</div>}
     </div>

@@ -283,7 +283,9 @@ jsHasHaloSelector:
   jsHasFingerprintPanel: /fingerprintStatus/.test(jsFlat) && /环境拟真浏览器/.test(jsFlat),
   // 0.9.4.18：检查更新走纯查询通道（面板 + web 适配器都要在 bundle 里）
   jsHasFpCheckUpdate: /checkFingerprintUpdate/.test(jsFlat),
-  cssHasFpBar: /\.fp-bar\{/.test(flat) && /\.fp-bar-fill\{/.test(flat),
+  // 2026-12-17：进度条改由 Astryx ProgressBar 提供，自写 .fp-bar / .fp-bar-fill 已删除。
+  // 判据换成「Astryx 进度条组件样式 + 项目 --accent 令牌映射」确实进了 CSS 产物。
+  cssHasFpBar: /astryx-progress-bar-fill/.test(flat) && /astryx-progress-bar-track/.test(flat),
   // 0.10.1：向导末页（跳过复选框 + 置灰区 + 加速源下拉 + 立即下载）
   jsHasWizardFpPage:
     /wz-fp-body/.test(jsFlat) &&
@@ -293,7 +295,9 @@ jsHasHaloSelector:
   // 0.10.1：加速源下拉（选项由主进程下发、label 已带实测延迟后缀）
   jsHasFpMirrorSelect: /wz-fp-sel/.test(jsFlat),
   // 0.10.1：侧边栏指纹浏览器徽章（就绪/未安装 + 下载中百分比与进度条）
-  jsHasSidebarFpBadge: /环境拟真浏览器就绪/.test(jsFlat) && /环境拟真浏览器未安装/.test(jsFlat) && /nav-install-fill/.test(jsFlat),
+  // 2026-12-17：侧栏下载进度条同样换成 Astryx；产物里组件名被 minify，但
+  // Astryx 的 Gp('progress-bar-fill', …) 类名字符串仍在，等价于旧 nav-install-fill 判据。
+  jsHasSidebarFpBadge: /环境拟真浏览器就绪/.test(jsFlat) && /环境拟真浏览器未安装/.test(jsFlat) && /progress-bar-fill/.test(jsFlat),
   cssHasWzFpGray: /\.wz-fp-body\.is-off\{/.test(flat) && /\.wz-fp-sel\{/.test(flat) && /\.wz-fp-prog\{/.test(flat),
   asarHasServerSentinel: (()=>{ const p=path.join(outDir,"src","server.js"); if(!fs.existsSync(p)) return false; const t=fs.readFileSync(p,"utf8"); return t.includes("process.env.MS_REWARDS_HTTP_LISTENING = String(PORT)"); })(),
   jsHasLoginDoneSentinel: false /* 已被 asar 断言替代，保留键以免汇总行错位 */,
@@ -460,9 +464,12 @@ jsHasHaloSelector:
       return false;
     }
   })(),
+  // 2026-12-19：句子类型 chips 从自绘按钮换成官方 GlassButton（真玻璃），
+  // `.hk-chip.active` 那条选中态规则已删除（选中改由 variant="glassProminent" 表达）
+  // → 旧判据恒 false。改为「尺寸档类名仍在 + 选中态走 glassProminent + 数据源在」。
   jsHasHkTypeChips:
     /\.hk-chip\{/.test(flat) &&
-    /\.hk-chip\.active\{/.test(flat) &&
+    jsFlat.includes("glassProminent") &&
     jsFlat.includes("hitokotoTypes") &&
     jsFlat.includes("全部（不限）"),
   jsHasHkFriendLink: jsFlat.includes("hitokoto.cn") && jsFlat.includes("favicon.ico"),

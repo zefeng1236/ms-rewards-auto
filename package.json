@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.17.9",
+  "version": "0.18.0",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -56,25 +56,33 @@
     "test:aria2-runtime": "node scripts/test-aria2-runtime.js",
     "test:aria2-progress": "node scripts/test-aria2-progress.js",
     "bump": "node scripts/bump-version.js",
-    "clean:assets": "node scripts/clean-assets.js"
+    "clean:assets": "node scripts/clean-assets.js",
+    "test:astryx-kit": "node scripts/test-astryx-kit.js",
+    "test:desktop-cooldown": "node scripts/test-desktop-cooldown.js"
   },
   "engines": {
     "node": ">=18.0.0"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.28",
     "@ttqtt/liquid-glass-react": "0.0.2",
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
     "dingtalk-stream": "^2.1.5",
     "playwright-core": "^1.45.0",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
+    "@astryxdesign/cli": "0.7.28",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",
     "rcedit": "^5.0.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vite": "^8.3.2"
   },
@@ -105,9 +113,9 @@
       "buildResources": "build"
     },
     "files": [
-    "src/**/*",
-    "!src/web/dist/**",
-    "plugins/**/*",
+      "src/**/*",
+      "!src/web/dist/**",
+      "plugins/**/*",
       "gui/**/*",
       "gui-react/**/*",
       "!gui-react/*.png",

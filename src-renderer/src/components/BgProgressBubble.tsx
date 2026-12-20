@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/ipc";
 import type { BgProgress } from "../types";
+import { AstryxSpinner } from "./astryxKit";
 
 /**
  * 壁纸切换进度气泡。
@@ -37,7 +38,7 @@ export function BgProgressBubble() {
 
   return (
     <div className={`bg-progress-bubble${leaving ? " leaving" : ""}`}>
-      <div className="bg-progress-spinner" />
+      <AstryxSpinner size="sm" aria-label="正在切换壁纸" />
       <span>
         {leaving ? "壁纸已就绪" : `正在切换壁纸，已下载 ${pct}%`}
       </span>

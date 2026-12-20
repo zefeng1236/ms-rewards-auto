@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,7 +10,13 @@ export default defineConfig({
   root: here,
   // Electron 用 file:// 加载产物，必须是相对路径，不能用默认的 /
   base: "./",
-  plugins: [react()],
+  // Tailwind v4 只提供 utilities（不引 Tailwind preflight）：新液态玻璃组件用 bg-* /
+  // text-* / size-* 描述颜色与尺寸，已有 global.css 全靠自定义选择器。
+  // ⚠️ 2026-12-17 补：UI SDK / Astryx 的裸 <button> 假设存在 preflight，缺了会保留
+  // 系统 ButtonFace（白底黑字）。重置由 main.tsx 导入的 @astryxdesign/core/reset.css
+  // 提供，它位于最低优先级的 @layer reset，unlayered 的 global.css 仍能压过它；
+  // 这里仍不引 Tailwind preflight，避免两套同层重置互相覆盖。
+  plugins: [react(), tailwindcss()],
   // ⚠️ 必须显式 dedupe react/react-dom（2026-10-07 黑屏根因）。
   //
   // 现象：打包产物打开是**纯黑窗口**（CSS 背景色生效了，但 React 组件树为空），
@@ -25,6 +32,9 @@ export default defineConfig({
   // 从根上消除「两份 internals 不同步」。
   resolve: {
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
+    // 新液态玻璃组件按 shadcn 约定从 "@/components/liquid-glass/..." 自引用；
+    // tsconfig 已有 paths，这里必须给 Vite 一份等价别名，否则打包期解析不到。
+    alias: [{ find: /^@\//, replacement: resolve(here, "src") + "/" }],
   },
   build: {
     // 产物输出到项目根的 gui-react/，供electron-main.js loadFile

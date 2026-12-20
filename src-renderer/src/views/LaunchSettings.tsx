@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "../components/glassKit";
 import { AppCard, InputNumber, toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { SwitchField } from "../components/fields";

@@ -2028,7 +2028,8 @@ const sidebarSrc = fs.readFileSync(
 );
 checkTrue("Sidebar 订阅 install-progress 事件", /onInstallProgress/.test(sidebarSrc));
 checkTrue("Sidebar 按钮有 is-progress / is-done 状态类", /is-progress/.test(sidebarSrc) && /is-done/.test(sidebarSrc));
-checkTrue("Sidebar 渲染 nav-install-fill 进度条", /nav-install-fill/.test(sidebarSrc));
+// 2026-12-17 起进度条改由 Astryx ProgressBar 提供，自写 nav-install-fill 已删除
+checkTrue("Sidebar 渲染下载进度条（Astryx ProgressBar）", /<AstryxProgressBar\b/.test(sidebarSrc));
 
 // global.css 开关 on 色映射到 accent
 checkTrue(
@@ -3203,7 +3204,7 @@ checkTrue(
   "侧边栏显示环境拟真浏览器状态，下载中显示百分比 + 进度条",
   /onFingerprintStatus/.test(sidebarSrcFp) &&
     /环境拟真浏览器 \$\{/.test(sidebarSrcFp) &&
-    /nav-install-fill/.test(sidebarSrcFp)
+    (sidebarSrcFp.match(/<AstryxProgressBar\b/g) || []).length >= 2
 );
 checkTrue(
   "反例守卫 ⑳：拟真进度必须按 stage 分流，不得混入 Chromium 进度",
@@ -5530,9 +5531,10 @@ const DOC_SECRET_PATTERNS = [
     "没有日志的日期可选 → 导出空包，用户以为程序坏了"
   );
   checkTrue(
-    "年月日三个下拉排在同一行（必须覆盖 .compat-select 的 width:100%）",
-    // CSS 里 .compat-select 是 width:100%，不覆盖就是竖排三行（2026-11-06 用户截图）
-    (reportSrc.match(/width: "auto", flex: "/g) || []).length === 3 &&
+    "年月日三个下拉排在同一行（官方 GlassSelect 紧凑版按 flex 比例横排）",
+    // 2026-12-18 原生 select → GlassSelect 紧凑版：仍须由 flex 容器按比例分配宽度
+    (reportSrc.match(/flex: "[\d.]+ 1 0%", minWidth: 0/g) || []).length === 3 &&
+      (reportSrc.match(/className="glass-select-compact"/g) || []).length >= 3 &&
       /className="date-pick-row"/.test(reportSrc) &&
       /flexBasis: "100%"/.test(reportSrc),
     "三个下拉各撑满一行 → 用户要的「年月日做成一行」没实现，提示文字还会把下拉压扁"
@@ -7324,7 +7326,10 @@ checkTrue(
     !/今日启程/.test(calSrc),
   "连续签到文案又变回文艺版了（用户明确要求改回直白说法）"
 );
-checkTrue("日历：账号下拉切换（只显示一个账号）", /<Select[\s\S]{0,200}onChange=\{\(v\) => setId\(v\)\}/.test(calSrc));
+checkTrue(
+  "日历：账号下拉切换（官方 GlassSelect 紧凑版，只显示一个账号）",
+  /<GlassSelect[\s\S]{0,500}setId\(v\)/.test(calSrc) && /glass-select-compact/.test(calSrc)
+);
 checkTrue("日历：可上下翻月", /shift\(-1\)/.test(calSrc) && /shift\(1\)/.test(calSrc));
 checkTrue("日历：一次只取一个月", /api\s*\.getHistory\(id, year, month\)/.test(calSrc.replace(/\s+/g, " ")) || /getHistory\(id, year, month\)/.test(calSrc));
 checkTrue("勋章墙：展示每枚勋章的获得次数", /cal-bcount/.test(calSrc) && /×\{n\}/.test(calSrc));
@@ -7765,6 +7770,42 @@ checkTrue(
   gitLoose !== null && gitLoose.length === 0,
   `游离文件 ${(gitLoose || []).length} 个：${(gitLoose || []).slice(0, 8).join(" | ")}`
 );
+
+// —— gui-react/assets 不留孤儿 chunk（2026-12-19）——
+// vite outDir 在 root 之外且 emptyOutDir=false，每轮 build 会留下上一版带 hash 的 chunk。
+// clean-assets.js 早先只认 index-*，runtime / Tooltip / cutText / sheet-presentation 这些
+// 动态 import 的 chunk 一轮轮堆积（实测积了 11 个、125KB，还被 git add 进了库）。
+// 判据与 clean-assets.js 一致：从 index.html 出发，沿被引用 js 里的相对文件名递归收集。
+{
+  const assetsDir = path.join(ROOT, "gui-react", "assets");
+  const htmlPath = path.join(ROOT, "gui-react", "index.html");
+  let orphans = null;
+  if (fs.existsSync(assetsDir) && fs.existsSync(htmlPath)) {
+    const used = new Set([...fs.readFileSync(htmlPath, "utf8").matchAll(/assets\/([^"']+)/g)].map((m) => m[1]));
+    const queue = [...used];
+    while (queue.length) {
+      const name = queue.pop();
+      if (!/\.js$/.test(name)) continue;
+      const p = path.join(assetsDir, name);
+      if (!fs.existsSync(p)) continue;
+      const code = fs.readFileSync(p, "utf8");
+      for (const m of code.matchAll(/["'`.]\/?([A-Za-z0-9._-]+\.(?:js|css))["'`]/g)) {
+        if (!used.has(m[1])) {
+          used.add(m[1]);
+          queue.push(m[1]);
+        }
+      }
+    }
+    orphans = fs.readdirSync(assetsDir).filter(
+      (f) => /^[A-Za-z0-9._-]+-[A-Za-z0-9_-]{6,}\.(js|css)$/.test(f) && !used.has(f)
+    );
+  }
+  checkTrue(
+    "gui-react/assets 没有孤儿构建 chunk（清理脚本要递归跟到入口 js 的 import）",
+    orphans !== null && orphans.length === 0,
+    `孤儿 chunk ${(orphans || []).length} 个：${(orphans || []).slice(0, 6).join(" | ")} —— 跑 node scripts/clean-assets.js`
+  );
+}
 
 // —— 收集「被引用」的仓库相对路径 ——
 const refList = [];
@@ -8603,8 +8644,10 @@ console.log("\n【0.14.9】模块顶层禁止 React hook（黑屏根因）");
       .readFileSync(f, "utf8")
       .split(/\r?\n/)
       .forEach((line, i) => {
-        // 行首**零空白**是关键：组件体内的 hook 一定被缩进
-        if (!/^\s/.test(line) && /^\S/.test(line) && hookRe.test(line)) {
+        // 行首**零空白**是关键：组件体内的 hook 一定被缩进。
+        // 注释行不算调用：原样安装的 components/liquid-glass/ 里 glass-tabs.tsx 的
+        // 头注释就写了 `//   const [view, setView] = useState('week')`（官方示例，禁止编辑）。
+        if (!/^\s/.test(line) && /^\S/.test(line) && !/^(\/\/|\/\*|\*)/.test(line) && hookRe.test(line)) {
           offenders.push(`${rel}:${i + 1}  ${line.trim().slice(0, 60)}`);
         }
       });
@@ -9679,7 +9722,10 @@ checkTrue(
       runnerIdleSrc.includes("todayUsed: true") &&
       // ⚠️ 真机抓到的 bug（2026-11-20）：负黑名单漏掉 {status:"retry", reason:"应用未就绪"}，
       // 没装应用也记账。必须是正白名单：只有 status:"done" 才算真跑。
-      /const ran = !!\(\s*result && result\.status === "done"\s*\);/.test(runnerIdleSrc) &&
+      // 2026-12-18 收口到共用纯函数 desktopRunSucceeded（冷却写入也踩了同型 bug）。
+      (/const ran = desktopRunSucceeded\(result\);/.test(runnerIdleSrc) ||
+        /const ran = !!\(\s*result && result\.status === "done"\s*\);/.test(runnerIdleSrc)) &&
+      /function desktopRunSucceeded\([\s\S]{0,200}?r\.status === "done"/.test(runnerIdleSrc) &&
       // 记账本必须在结果判据之后（未安装/未登录/跳过不消耗额度）
       runnerIdleSrc.indexOf("lastDesktopManualDate = todayNum") > runnerIdleSrc.indexOf("runDesktopTask(ctx, { forceDesktop: true })") &&
       /lastDesktopManualDate:\s*0/.test(fs.readFileSync(path.join(ROOT, "src", "state.js"), "utf8")),
@@ -10559,6 +10605,402 @@ checkTrue(
       /netCfg\.tunAware === false/.test(neBrowser) &&
       /TUN=/.test(neModCode),
     "TUN 吞 IPv6 时不强制 IPv4 → 连接被 TUN 接住后在 TLS 阶段静默断开（magpie v4fallback 同款症状）"
+  );
+}
+
+/* ============ 新液态玻璃组件栈（2026-12-15 全量替换） ============ */
+{
+  const R = path.join(ROOT, "src-renderer", "src");
+  const read = (rel) => fs.readFileSync(path.join(R, rel), "utf8");
+  const kitDir = path.join(R, "components", "liquid-glass");
+  const kitFiles = [];
+  const walkKit = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walkKit(p);
+      else kitFiles.push(path.relative(kitDir, p));
+    }
+  };
+  walkKit(kitDir);
+  const adapter = read("components/glassKit.tsx");
+  const about = read("views/About.tsx");
+  const mainSrc = read("main.tsx");
+  const globalCss = read("styles/global.css");
+  const viteCfg = fs.readFileSync(path.join(ROOT, "src-renderer", "vite.config.ts"), "utf8");
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  // 渲染层业务文件（排除原样安装的 kit 目录）不得再直接引用旧库
+  const stale = [];
+  const walkOwn = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (p === kitDir) continue;
+        walkOwn(p);
+      } else if (/\.(tsx?|jsx?)$/.test(e.name) &&
+                 /from "@ttqtt\/liquid-glass-react"|@ttqtt\/liquid-glass-react\/style\.css/.test(fs.readFileSync(p, "utf8"))) {
+        stale.push(path.relative(R, p));
+      }
+    }
+  };
+  walkOwn(R);
+
+  checkTrue(
+    "全部业务组件改走新液态玻璃接入层（渲染层无旧库直接引用）",
+    stale.length === 0 && !/style\.css/.test(mainSrc) &&
+      /from "\.\/components\/glassKit"/.test(read("App.tsx")) &&
+      /from "\.\/glassKit"/.test(read("components/liquidGlassCompat.tsx")),
+    `仍直接引用旧库：${stale.join(", ")}；入口若还引旧 style.css 会把两套玻璃样式叠在一起`
+  );
+  checkTrue(
+    "新组件从官方 registry 原样安装（38 文件 + index 导出构建块）",
+    kitFiles.length === 38 &&
+      kitFiles.includes("index.ts") &&
+      kitFiles.includes("glass-layer.tsx") &&
+      kitFiles.includes(path.join("controls", "Switch.tsx")) &&
+      /export \{ GlassLayer/.test(fs.readFileSync(path.join(kitDir, "index.ts"), "utf8")),
+    "缺文件/缺构建块 → 要么装成了裁剪版，要么有人改写了官方源码（安装后禁止编辑）"
+  );
+  checkTrue(
+    "接入层只做属性翻译，把 7 个旧名全部映射到新库组件",
+    /@\/components\/liquid-glass/.test(adapter) &&
+      /@\/components\/liquid-glass\/controls\/Switch/.test(adapter) &&
+      /@\/components\/liquid-glass\/controls\/RangeSlider/.test(adapter) &&
+      ["GlassButton", "GlassSwitch", "GlassSlider", "GlassSegmentedControl", "GlassSurface", "MaterialView", "GlassProvider"]
+        .every((n) => new RegExp("export function " + n + "\\b").test(adapter)),
+    "漏一个映射 → 该文件回退旧实现或编译失败；接入层不得自己写 shader / 玻璃绘制"
+  );
+  checkTrue(
+    "新库栈前提齐备：React 19.3.1 + UI SDK 精确 beta + Tailwind v4 utilities + @/ 别名",
+    pkgJson.dependencies.react === "^19.3.1" &&
+      pkgJson.dependencies["@ui-sdk/core"] === "0.1.0-beta.13" &&
+      pkgJson.dependencies["@ui-sdk/react"] === "0.1.0-beta.13" &&
+      /tailwindcss\(\)/.test(viteCfg) &&
+      /alias: \[\{ find: \/\^@\\\/\//.test(viteCfg) &&
+      /@import "tailwindcss\/utilities\.css"/.test(globalCss) &&
+      !/tailwindcss\/preflight|@import "tailwindcss";/.test(globalCss) &&
+      /version: "19\.3\.1"/.test(about),
+    "缺 React 19 / Tailwind v4 / @/ 别名或 precision 版本漂移，组件会在打包期或运行期失效；preflight 会重置既有控件基线"
+  );
+  checkTrue(
+    "关于页：旧库灰色「已弃用」标识 + 新项目链接",
+    /deprecated: true/.test(about) &&
+      /className="dep-deprecated">已弃用</.test(about) &&
+      /\.dep-deprecated\s*\{/.test(globalCss) &&
+      /grayscale\(1\)/.test(globalCss) &&
+      /https:\/\/github\.com\/bilalgursen\/liquid-glass/.test(about) &&
+      /liquid-glass（bilalgursen）/.test(about),
+    "用户明确要求把旧库标灰弃用并补上新项目链接；两者都在关于页第三方组件区"
+  );
+}
+
+/* ============ 液态玻璃布局修正（2026-12-17：滚动条 / 滑块 / 按钮组） ============ */
+{
+  const R = path.join(ROOT, "src-renderer", "src");
+  const read = (rel) => fs.readFileSync(path.join(R, rel), "utf8");
+  const adapter = read("components/glassKit.tsx");
+  const app = read("App.tsx");
+  const css = read("styles/global.css");
+  const builtCssDir = path.join(ROOT, "gui-react", "assets");
+  const builtCss = fs.readdirSync(builtCssDir).filter((f) => f.endsWith(".css"))
+    .map((f) => fs.readFileSync(path.join(builtCssDir, f), "utf8")).join("\n");
+
+  checkTrue(
+    "布局盒退回普通面板：接入层不得再把 GlassSurface/MaterialView 映射成 GlassCard",
+    // 2026-12-17 二次修正：接入层现在**允许**有 GlassCard，但只准给小卡片用；
+    // GlassSurface / MaterialView 这两个布局盒入口仍不得映射成 KitGlassCard。
+    (() => {
+      const cardFn = adapter.slice(adapter.indexOf("export function GlassCard"), adapter.indexOf("export function GlassSurface"));
+      const surfaceFn = adapter.slice(adapter.indexOf("export function GlassSurface"), adapter.indexOf("export function MaterialView"));
+      const materialFn = adapter.slice(adapter.indexOf("export function MaterialView"), adapter.indexOf("export interface GlassProviderProps"));
+      return /<KitGlassCard/.test(cardFn) && !codeHas(surfaceFn, /KitGlassCard/) && !codeHas(materialFn, /KitGlassCard/);
+    })() &&
+      /export function GlassSurface[\s\S]{0,900}?<div/.test(adapter) &&
+      /export function MaterialView[\s\S]{0,700}?data-thickness=\{thickness\}/.test(adapter) &&
+      /\.lg-surface,\s*\n\.lg-material-view\s*\{/.test(css) &&
+      /\.sidenav\.lg-surface\s*\{/.test(css) &&
+      /--lg-material-ultrathin:/.test(css),
+    "GlassCard 是官方限定的小卡片，套到 224×900 侧栏会注入比宿主大 8–10px 的 canvas，撑出横竖滚动条；面板背景还会被 [data-glass-ready] 用 !important 抹掉"
+  );
+  checkTrue(
+    "工具栏用 GlassButtonGroup，组内不得嵌 GlassButton 或 gap:6 的 GlassSurface",
+    /GlassButtonGroup\s+size="sm"/.test(app) &&
+      /aria-label="全局操作"/.test(app) &&
+      (app.match(/<GlassButtonGroupItem\b/g) || []).length >= 1 &&
+      !/<GlassSurface\b/.test(app) &&
+      !codeHas(app, /gap:\s*6/) &&
+      /export const GlassButtonGroup = KitGlassButtonGroup;/.test(adapter),
+    "官方 layout.md 的 Before-you-finish 两条反模式：gap-1 玻璃按钮融成一体、GlassCard 包布局盒；组内嵌 Button 是 lens within a lens"
+  );
+  checkTrue(
+    "RangeSlider 用 sm 密度并占整行宽度，不再塞进 86px 行内格",
+    /export function GlassSlider[\s\S]{0,900}?size="sm"/.test(adapter) &&
+      /\.form-grid > \.range-field\s*\{\s*\n\s*grid-column: 1 \/ -1;/.test(css) &&
+      /\.field-row > \.range-field\s*\{/.test(css) &&
+      /\.commit-slider\s*\{[\s\S]{0,220}?min-width: 160px;/.test(css),
+    "md 的静置 thumb 约 50×26px，塞进 86px 容器会占掉一半以上轨道；官方要求 slider 填满容器"
+  );
+  checkTrue(
+    "Tailwind dark: 与项目 data-theme 对齐，产物不得残留 prefers-color-scheme 变体",
+    /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\);/.test(css) &&
+      builtCss.length > 0 &&
+      /\.dark\\:[^{]*:where\(\[data-theme=dark\]/.test(builtCss) &&
+      !/@media \(prefers-color-scheme:dark\)\{\.dark\\:/.test(builtCss),
+    "项目主题由 useTheme() 写 <html data-theme>，Tailwind 默认 dark: 走系统偏好 → 系统深色/应用浅色时首帧闪白；Astryx 自身的 --lightningcss-* color-scheme 媒体查询不算 Tailwind dark: 变体"
+  );
+}
+
+/* ============ Astryx 补位层与深色主题裸按钮（2026-12-17） ============ */
+{
+  const R = path.join(ROOT, "src-renderer", "src");
+  const read = (rel) => fs.readFileSync(path.join(R, rel), "utf8");
+  const main = read("main.tsx");
+  const kit = read("components/astryxKit.tsx");
+  const css = read("styles/global.css");
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const viteCfg = fs.readFileSync(path.join(ROOT, "src-renderer", "vite.config.ts"), "utf8");
+  const own = [];
+  (function walk(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (p.endsWith(path.join("components", "liquid-glass"))) continue;
+        walk(p);
+      } else if (/\.tsx$/.test(e.name)) own.push(fs.readFileSync(p, "utf8"));
+    }
+  })(R);
+  const ownSrc = own.join("\n");
+  const progressUses = (ownSrc.match(/<AstryxProgressBar\b/g) || []).length;
+  const spinnerUses = (ownSrc.match(/<AstryxSpinner\b/g) || []).length;
+
+  checkTrue(
+    "Astryx 精确钉版本 + SETUP 样式导入齐备（缺则组件裸渲染）",
+    pkg.dependencies["@astryxdesign/core"] === "0.7.28" &&
+      pkg.devDependencies["@astryxdesign/cli"] === "0.7.28" &&
+      /import "@astryxdesign\/core\/reset\.css";/.test(main) &&
+      /import "@astryxdesign\/core\/astryx\.css";/.test(main) &&
+      /InternationalizationProvider/.test(main) &&
+      /export \{ ProgressBar as AstryxProgressBar \}/.test(kit) &&
+      /export \{ Spinner as AstryxSpinner \}/.test(kit),
+    "AGENTS.md 的 SETUP 要求两个 CSS 一起导入；core/cli 必须同版本精确钉（beta API 会变）；zh-CN 语言包让 TimeInput 弹层按钮显示中文"
+  );
+  checkTrue(
+    "深色主题白按钮根因已消除：只引 Astryx 分层 reset，不引 Tailwind preflight",
+    /@layer reset, astryx-base, astryx-theme/.test(
+      fs.readFileSync(path.join(ROOT, "node_modules", "@astryxdesign", "core", "src", "reset.css"), "utf8")
+    ) &&
+      !/tailwindcss\/preflight|@import "tailwindcss";/.test(css) &&
+      !/tailwindcss\/preflight/.test(viteCfg),
+    "UI SDK / Astryx 的裸 <button> 依赖 preflight 把系统 ButtonFace（白底黑字 + 2px outset）重置掉；两套同层重置会互相覆盖"
+  );
+  checkTrue(
+    "ProgressBar / Spinner 一律走 Astryx，自写 CSS 轮子全部清干净",
+    progressUses >= 5 && spinnerUses >= 4 &&
+      ["upd-spinner", "updSpin", "upd-progress-track", "upd-progress-bar", "nav-install-track",
+        "nav-install-fill", "fp-bar-fill", "acc-spinner", "bg-progress-spinner", "bg-bubble-spin"]
+        .every((n) => !css.includes(n)) &&
+      /"test:astryx-kit"/.test(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")),
+    "用户明确要求液态玻璃库没有的组件/元素用 Astryx；残留手写轨道与关键帧等于半迁移"
+  );
+  checkTrue(
+    "进度条全部做成白色；Spinner 仍映射项目 --accent 令牌",
+    /\.astryx-progress-bar-fill\s*\{[^}]*#ffffff/.test(css) &&
+      /\.astryx-progress-bar-track\s*\{[^}]*rgba\(/.test(css) &&
+      /\.astryx-spinner circle\[stroke-dasharray\]\s*\{[^}]*var\(--accent\)/.test(css),
+    "用户 2026-12-18 定：所有进度条做成白色（Astryx 默认蓝与项目主题色都不再用）；Spinner 保留主题辅助色"
+  );
+}
+
+/* ============ 小卡片 / 所见即所得 / 缺件组件试点（2026-12-17 第四轮） ============ */
+{
+  const R = path.join(ROOT, "src-renderer", "src");
+  const read = (rel) => fs.readFileSync(path.join(R, rel), "utf8");
+  const kit = read("components/glassKit.tsx");
+  const astryxKit = read("components/astryxKit.tsx");
+  const state = read("hooks/useAppState.tsx");
+  const personalize = read("views/Personalize.tsx");
+  const acc = read("views/AccountDetail.tsx");
+  const sidebar = read("components/Sidebar.tsx");
+  const css = read("styles/global.css");
+  const compatCss = read("components/liquidGlassCompat.css");
+  const compat = read("components/liquidGlassCompat.tsx");
+
+  checkTrue(
+    "小卡片用官方 GlassCard，布局盒仍是普通面板（上一轮过度修正已回调）",
+    /export function GlassCard\b/.test(kit) && /KitGlassCard/.test(kit) &&
+      (acc.match(/<GlassCard\b/g) || []).length >= 2 &&
+      /<GlassSurface className="sidenav"/.test(sidebar) &&
+      /--lg-material-ultrathin: rgb\(18 22 31 \/ 0\.82\)/.test(css) &&
+      /var\(--panel\) 92%/.test(compatCss) &&
+      /backdrop-filter: blur\(12px\)/.test(css),
+    "官方 layout.md 的「GlassCard 绝不当布局盒」不等于「不许用 GlassCard」；132px 统计小卡正是它的正确用途。sticky 列 30% 透明会让壁纸深色山体穿成大黑块"
+  );
+  checkTrue(
+    "个性化所见即所得：拖动走内存预览，松手才写盘",
+    /previewAppearance/.test(state) && /clearAppearancePreview/.test(state) &&
+      /shownAppearance/.test(state) &&
+      (personalize.match(/previewAppearance\(/g) || []).length >= 5 &&
+      (personalize.match(/clearAppearancePreview\(\)/g) || []).length >= 3,
+    "旧实现 Slider 草稿只动滑块、壁纸要等 pointerup 提交才变；预览覆盖层与已落盘外观必须分开存"
+  );
+  checkTrue(
+    "缺件组件试点：Badge / 下拉分流（长 Select 短 DropdownMenu）/ Input / TimeInput 弹出选择",
+    /export const GlassBadge = KitGlassBadge;/.test(kit) &&
+      /export const GlassSelect = KitGlassSelect;/.test(kit) &&
+      /export const GlassInput = KitGlassInput;/.test(kit) &&
+      /GlassDropdownMenu/.test(kit) &&
+      /export function AstryxTimeInput/.test(astryxKit) &&
+      /presentation="bottom-sheet"/.test(astryxKit) &&
+      /GLASS_SELECT_MIN_OPTIONS/.test(read("components/fields.tsx")) &&
+      /export function GlassChoiceMenu/.test(read("components/fields.tsx")) &&
+      /<GlassSelect\b/.test(read("components/fields.tsx")) &&
+      /<AstryxTimeInput\b/.test(read("components/fields.tsx")) &&
+      /<GlassBadge\b/.test(sidebar) &&
+      /<GlassInput\b/.test(read("views/Dashboard.tsx")) &&
+      !/\.nav-update-badge > span\s*\{/.test(css),
+    "用户指定 NEW 用 Badge、搜索用 Input、时间选择器用 Astryx（弹出选择）；下拉按用户 2026-12-18 规则：长列表 GlassSelect、短列表 GlassDropdownMenu；旧的红色自绘徽标样式会盖住玻璃（unlayered 优先级更高）"
+  );
+  checkTrue(
+    "内容卡片 AppCard 走官方 GlassCard 真玻璃；渲染层不再残留原生 <select> 下拉",
+    /export function AppCard[\s\S]{0,900}<GlassCard\b/.test(read("components/liquidGlassCompat.tsx")) &&
+      ["components/SettingsForm.tsx", "components/ReportProblemPanel.tsx", "views/AccountDetail.tsx",
+        "views/CalendarPanel.tsx", "components/fields.tsx"].every((f) => !/<Select\b/.test(read(f))) &&
+      /export function GlassChoiceMenu/.test(read("components/fields.tsx")),
+    "AppCard 退回 MaterialView 平板会与官网 Card 演示不一致；残留原生 <select> 会继续在深色界面里裸奔"
+  );
+  checkTrue(
+    "玻璃下拉的尺寸档跟原生 .compat-select 对齐（36px 高 / 13px 字），不再用官方 48px / 15px",
+    // 2026-12-18 用户截图：官方 h-12 + text-[15px] 放进本项目 13px 密集设置页后
+    // 「字都从胶囊里跑出来了」。两个触发区 + 两层弹层列表都要压回项目尺寸档。
+    /\.glass-choice-trigger\s*\{[^}]*height:\s*36px[^}]*font-size:\s*13px/.test(css) &&
+      /\.glass-select-field \[data-glass-host\]\s*\{[^}]*height:\s*36px[^}]*font-size:\s*13px/.test(css) &&
+      /\[data-glass-popup\] \[role="option"\]\s*\{[^}]*font-size:\s*13px/.test(css) &&
+      /\.glass-choice-content\s*\{[^}]*font-size:\s*13px/.test(css) &&
+      /\.glass-choice-trigger > span\s*\{[^}]*min-width:\s*0/.test(css),
+    "官方触发区是 48px 高 + 15px 字、容器 256px；本项目基准是 13px。字号不压回 13px 会「字跑出胶囊」，缺 min-width:0 则长选项直接从圆角外溢出"
+  );
+  checkTrue(
+    "输入框 / 账户日志 / 句子类型 chip 也都是真玻璃（2026-12-19 用户截图）",
+    // 用户截图指出三处没换玻璃：句子类型 chip、运行日志面板、数字输入框。
+    // Input 必须走官方 GlassInput（名字里带 Glass 但用原生 input 不算换了）。
+    /export function Input\b[\s\S]{0,1200}<GlassInput\b/.test(compat) &&
+      /tint=\{0\.42\}/.test(compat) &&
+      /<GlassCard className="acc-log/.test(acc) &&
+      (personalize.match(/<GlassButton\b/g) || []).length >= 3 &&
+      /className="hk-chip"/.test(personalize) &&
+      !/className=\{`hk-chip/.test(personalize) &&
+      /input\[type="number"\]::-webkit-inner-spin-button/.test(css) &&
+      /\.log-console\s*\{[^}]*backdrop-filter:\s*blur\(18px\)/.test(css),
+    "三处「没换玻璃」的本质分别是：chip 还是自绘按钮、日志面板用的 GlassSurface（普通 div）、输入框用的 compat input。数字框露出系统白色上下箭头也是同一条"
+  );
+  checkTrue(
+    "统一深色：:root 钉死 color-scheme + 主进程 nativeTheme + 重置写 dark（浅色代码保留但不可达）",
+    /:root\s*\{\s*color-scheme:\s*dark;/.test(css) &&
+      /nativeTheme\.themeSource = "dark"/.test(fs.readFileSync(path.join(ROOT, "src", "electron-main.js"), "utf8")) &&
+      /mode: "dark"/.test(personalize) &&
+      !/mode: "system"/.test(personalize) &&
+      /resolved: "dark" \| "light" = "dark"/.test(fs.readFileSync(path.join(ROOT, "src-renderer", "src", "hooks", "useTheme.ts"), "utf8")),
+    "用户 2026-12-19 定「移除浅色模式、给所有用户强制深色」：渲染层 useTheme 早已恒定 dark，但原生标题栏仍跟 Windows 浅色；必须补 nativeTheme 与 color-scheme:dark（原生控件/滚动条/数字箭头）"
+  );
+  checkTrue(
+    "时间选择器关闭不闪：关闭态瞬时收起（Chromium 合成层丢背景）",
+    // 2026-12-19 用户报「关闭时闪一下」：Astryx 底sheet的退出动画在 Chromium
+    // 会丢面板背景（页面从轮盘下透出）。关闭态用 dialog 的 aria-modal 移除识别。
+    /dialog:not\(\[aria-modal\]\)\s*\.astryx-bottom-sheet\s*\{[^}]*transition-duration:\s*0s/.test(css),
+    "没有这条时关闭动画期间面板背景不绘图，轮盘数字会浮在设置页上，看起来像闪一下"
+  );
+  checkTrue(
+    "弹窗面板与时间选择器都是真玻璃（2026-12-19 用户截图）",
+    // 用户截图：时间选择器仍是一条实色黑条、自动更新弹窗只有半透明底没有玻璃层。
+    /export function ModalPanel[\s\S]{0,700}<GlassCard radius=\{22\}/.test(compat) &&
+      !/className="compat-modal-panel/.test(compat) &&
+      ["components/UpdateDialog.tsx", "components/ReleaseNotesDialog.tsx", "components/UpdatePromptDialog.tsx"].every(
+        (f) => /<ModalPanel\b/.test(read(f)) && !/className="compat-modal-panel/.test(read(f))
+      ) &&
+      /<div className="astryx-time-glass" data-glass-host="">/.test(astryxKit) &&
+      /<GlassLayer\b/.test(astryxKit) &&
+      /\.astryx-time-glass \.astryx-time-input\s*\{[^}]*background:\s*transparent !important/.test(css) &&
+      /\.astryx-time-glass\s*\{[^}]*overflow:\s*hidden/.test(css) &&
+      /\.compat-input-host\s*\{[^}]*overflow:\s*hidden/.test(css),
+    "ModalPanel 不显式传 radius=22 会被 glassKit 默认 14 盖掉圆角；时间选择器必须用 GlassLayer 包壳并抹掉 Astryx 的实色底；玻璃画布外扩不裁剪会撑出横向溢出"
+  );
+  checkTrue(
+    "复选框统一走 Astryx CheckboxInput（不再有裸 <input type=checkbox> / 自绘 ✓ 方块）",
+    // 2026-12-19 用户截图「记住我的选择」：自绘方块 + ✓ 字符要换成 Checkbox。
+    /export function AstryxCheckbox/.test(astryxKit) &&
+      /from "@astryxdesign\/core\/CheckboxInput"/.test(astryxKit) &&
+      ["components/ClosePrompt.tsx", "views/Dashboard.tsx", "views/SetupWizard.tsx", "views/VaultLock.tsx"].every(
+        (f) => /<AstryxCheckbox\b/.test(read(f)) && !/type="checkbox"/.test(read(f))
+      ) &&
+      !/wz-check-box/.test(read("components/ClosePrompt.tsx")) &&
+      !/wz-check-box/.test(read("views/SetupWizard.tsx")) &&
+      !/^\.acc-check\s*\{/m.test(css) &&
+      !/\.wz-weak-row input\s*\{/.test(css) &&
+      !/\.login-remember input\s*\{/.test(css) &&
+      /data-testid="fp-skip"/.test(read("views/SetupWizard.tsx")),
+    "用户 2026-12-19 截图「记住我的选择」：自绘方块 + ✓ 字符要换成 Checkbox；残留 .wz-weak-row input / .login-remember input 会误伤 CheckboxInput 内部隐藏 input"
+  );
+  checkTrue(
+    "成就与统计页有动效：数字滚动 / 日历格错峰入场 / 翻月方向滑入 / 今天呼吸圈 / 勋章扫光 + 减少动态效果",
+    // 2026-12-19 用户反馈「成就与统计页面也优化一下，现在连个动画都没有」
+    /function useCountUp/.test(calSrc) &&
+      /useCountUp\(value\)/.test(calSrc) &&
+      /cal-grid-\$\{dir > 0 \? "next" : "prev"\}/.test(calSrc) &&
+      /"--cal-i": i/.test(calSrc) &&
+      /"--cal-bi": idx/.test(calSrc) &&
+      /key=\{\`\$\{year\}-\$\{month\}\`\}/.test(calSrc) &&
+      /@keyframes calCellIn/.test(css) &&
+      /@keyframes calGridNext/.test(css) &&
+      /@keyframes calTodayPulse/.test(css) &&
+      /@keyframes calBadgeSheen/.test(css) &&
+      /\.achievements-view \.cal-badge\.got::after\s*\{[^}]*animation: calBadgeSheen/.test(css) &&
+      /@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,900}\.achievements-view \.cal-cell:not\(\.cal-cell-pad\)/.test(css),
+    "入场动画必须用 backwards（否则长期占住 transform 压掉 hover）；翻月要按方向滑入；系统减少动态效果时要关掉"
+  );
+}
+
+/* ============ 侧栏状态区位置（2026-12-17 用户纠正） ============ */
+{
+  const css = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "styles", "global.css"), "utf8");
+  const side = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "Sidebar.tsx"), "utf8");
+  checkTrue(
+    "侧栏状态区紧跟「关于」下方，不许再被推到侧栏最底部",
+    /\.nav-foot\s*\{[^}]*margin-top:\s*0/.test(css) &&
+      !/\.nav-foot\s*\{[^}]*margin-top:\s*auto/.test(css) &&
+      side.indexOf('className="nav-list"') < side.indexOf('className="nav-foot"'),
+    "用户明确要求这一块（状态条 / 运行日志 / 共 N 个账户 / 一言 / 版本号）在「关于」下面；margin-top:auto 会在中间留一大片空白"
+  );
+}
+
+/* ============ 表格滚动条：canvas 装饰外扩不得诱发双滚动条（2026-12-17） ============ */
+{
+  const compatCss = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "liquidGlassCompat.css"), "utf8");
+  const tableSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "liquidGlassCompat.tsx"), "utf8");
+  checkTrue(
+    "表格滚动容器默认 clip，窄屏才横向滚动；overflowing 判据用表格宽度而非 scrollWidth",
+    /\.compat-table-scroll\{width:100%;overflow:clip\}/.test(compatCss) &&
+      /@media \(max-width:1180px\)\{\.compat-table-scroll\{overflow-x:auto;overflow-y:hidden\}\}/.test(compatCss) &&
+      /::-webkit-scrollbar-corner\{background:transparent\}/.test(compatCss) &&
+      /el\.querySelector\("table"\)/.test(tableSrc) &&
+      /table\?\.getBoundingClientRect|table \? table\.getBoundingClientRect/.test(tableSrc),
+    "桌面宽度下表格本身放得下，玻璃按钮 canvas 外扩 10px/29px 会被 overflow-x:auto 算成 auto/auto → 横竖滚动条常驻 + 右下角白块；sticky 遮罩也靠 scrollWidth 误判常驻"
+  );
+}
+
+/* ============ 桌面任务失败不得记冷却（2026-12-18 真机 EPERM 日志） ============ */
+{
+  const src = fs.readFileSync(path.join(ROOT, "src", "runner.js"), "utf8");
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  checkTrue(
+    "桌面任务只有 status==='done' 才记冷却 / stop / 消耗手动当日额度",
+    /function desktopRunSucceeded\(/.test(src) &&
+      /return !!\(r && r\.status === "done"\)/.test(src) &&
+      /if \(desktopRunSucceeded\(result\)\)/.test(src) &&
+      /const ran = desktopRunSucceeded\(result\)/.test(src) &&
+      !/if \(result && !result\.disabled && !result\.delayed\)/.test(src) &&
+      /不记运行冷却/.test(src) &&
+      pkg.scripts["test:desktop-cooldown"] === "node scripts/test-desktop-cooldown.js" &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-desktop-cooldown.js")),
+    "旧负黑名单把 EPERM 的 {status:'retry'} 当成真跑过 → 写 30 分钟冷却、stop() 掉用户原有应用，下一轮提示「近期已执行（冷却中）」，失败被当成完成"
   );
 }
 

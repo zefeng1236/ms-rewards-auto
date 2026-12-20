@@ -45,7 +45,21 @@ const Modal = passthrough("div");
 Modal.confirm = () => Promise.resolve(true);
 
 const stubs = {
-  "@ttqtt/liquid-glass-react": { GlassButton: passthrough("button"), GlassSwitch: passthrough("button") },
+  // 2026-12-15 起业务组件从接入层取控件；桩住接入层，避免 Node 解析 "@/..." 别名。
+  // 2026-12-17：收取节奏下拉改走官方 GlassSelect、时间输入改走 Astryx TimeInput，
+  // 两者的接入层在这里同样桩掉（Node 加载器解析不了 @/ 别名 / 不需要真实玻璃渲染）。
+  "./glassKit": {
+    GlassButton: passthrough("button"),
+    GlassSwitch: passthrough("button"),
+    GlassSelect: passthrough("select"),
+    // 2026-12-18 起短列表下拉改用官方 GlassDropdownMenu，fields.tsx 会 import 这些名字；
+    // 漏桩时渲染报「Element type is invalid ... got undefined」。
+    GlassDropdownMenu: passthrough("div"),
+    GlassDropdownMenuTrigger: passthrough("button"),
+    GlassDropdownMenuContent: passthrough("div"),
+    GlassDropdownMenuItem: passthrough("div"),
+  },
+  "./astryxKit": { AstryxTimeInput: passthrough("input") },
   "./liquidGlassCompat": {
     Input: passthrough("input"), InputNumber, Modal,
     Select: passthrough("select"), SelectOption: passthrough("option"),

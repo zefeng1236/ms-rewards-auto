@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { GlassSlider } from "@ttqtt/liquid-glass-react";
+import { GlassSlider } from "./glassKit";
 
 /**
  * 在 GlassSlider（新库原生滑动条）之上补一层「提交语义」。

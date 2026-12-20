@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { Input } from "./liquidGlassCompat";
 import { useAppState } from "../hooks/useAppState";
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { api } from "../api/ipc";
 import { DISPLAY_VERSION } from "../version";
 import type { AppConfig, CheckAppUpdateResult, ReleaseNotesResult } from "../types";

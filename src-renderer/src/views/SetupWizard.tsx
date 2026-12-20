@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "../components/glassKit";
+import { AstryxCheckbox, AstryxProgressBar } from "../components/astryxKit";
 import { toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { saveRecoveryKeyToBrowser } from "../api/web";
@@ -323,16 +324,13 @@ function PageDocs({
         <p className="wz-doc-end">—— 以上为《{DOCS.find((d) => d.key === doc)?.label}》全部内容 ——</p>
       </div>
 
-      <button
-        type="button"
-        className={`wz-check${agreed ? " on" : ""}`}
-        onClick={() => onAgree(!agreed)}
-      >
-        <span className="wz-check-box">{agreed ? "✓" : ""}</span>
-        <span>
-          我已阅读并同意《隐私政策》《服务条款》与《免责声明》
-        </span>
-      </button>
+      <div className={`wz-check${agreed ? " on" : ""}`}>
+        <AstryxCheckbox
+          label="我已阅读并同意《隐私政策》《服务条款》与《免责声明》"
+          checked={agreed}
+          onChange={(c) => onAgree(c)}
+        />
+      </div>
       {!agreed && <div className="hint">请先勾选同意，才能进入下一步</div>}
     </div>
   );
@@ -519,14 +517,13 @@ function PageVault({ onNext }: { onNext: () => void }) {
             换设备或清空浏览器数据后需用 txt 里的密钥。
           </p>
         )}
-        <button
-          type="button"
-          className={`wz-check${saved ? " on" : ""}`}
-          onClick={() => setSaved(!saved)}
-        >
-          <span className="wz-check-box">{saved ? "✓" : ""}</span>
-          <span>我已把恢复密钥保存到安全的地方</span>
-        </button>
+        <div className={`wz-check${saved ? " on" : ""}`}>
+          <AstryxCheckbox
+            label="我已把恢复密钥保存到安全的地方"
+            checked={saved}
+            onChange={setSaved}
+          />
+        </div>
         {!saved && <div className="hint">请先确认已保存，再进入下一步</div>}
         <div className="wz-next">
           <GlassButton variant="glassProminent" controlSize="small" disabled={!saved} onClick={onNext}>
@@ -674,17 +671,16 @@ function PageVault({ onNext }: { onNext: () => void }) {
           {/* 允许弱密码（2026-11-04）：必须放在密码框之前 —— 它决定下面那条规则怎么校验。
               勾选会先弹风险确认，确认后才真正开启。 */}
           <div className="wz-weak">
-            <label className="wz-weak-row">
-              <input
-                type="checkbox"
-                checked={allowWeak}
-                onChange={(e) => {
-                  if (e.target.checked) setConfirmWeak(true);
-                  else void setWeakPassword(false);
-                }}
-              />
-              <span>允许弱密码（不推荐）</span>
-            </label>
+            {/* 2026-12-19：裸 <input type=checkbox> 统一换成 Astryx CheckboxInput */}
+            <AstryxCheckbox
+              className="wz-weak-row"
+              label="允许弱密码（不推荐）"
+              checked={allowWeak}
+              onChange={(checked) => {
+                if (checked) setConfirmWeak(true);
+                else void setWeakPassword(false);
+              }}
+            />
             <div className="hint">
               {allowWeak
                 ? "当前规则：总长度 ≥6 位，且必须同时包含字母与数字（不要求大小写与特殊字符）。"
@@ -1124,15 +1120,13 @@ function PageFingerprint({ onCanProceed }: { onCanProceed: (v: boolean) => void 
       ) : (
         <>
           {/* 跳过开关：勾上 → 下方内容整体置灰禁用，不下载直接放行 */}
-          <button
-            type="button"
-            className={`wz-check${skip ? " on" : ""}`}
-            data-testid="fp-skip"
-            onClick={() => void choose(skip)}
-          >
-            <span className="wz-check-box">{skip ? "✓" : ""}</span>
-            <span>跳过，不下载环境拟真浏览器（先用普通 Chromium）</span>
-          </button>
+          <div className={`wz-check${skip ? " on" : ""}`} data-testid="fp-skip">
+            <AstryxCheckbox
+              label="跳过，不下载环境拟真浏览器（先用普通 Chromium）"
+              checked={skip}
+              onChange={(c) => void choose(c)}
+            />
+          </div>
 
           {/* 置灰区：跳过时保留布局但不可交互，让用户知道「这里本来可以装」 */}
           <div className={`wz-fp-body${skip ? " is-off" : ""}`} aria-disabled={skip}>
@@ -1171,9 +1165,7 @@ function PageFingerprint({ onCanProceed }: { onCanProceed: (v: boolean) => void 
               <div className="wz-fp-prog">
                 {downloading ? (
                   <>
-                    <div className="fp-bar">
-                      <div className="fp-bar-fill" style={{ width: `${pct}%` }} />
-                    </div>
+                    <AstryxProgressBar label="环境拟真浏览器下载进度" value={pct} isLabelHidden />
                     <span className="hint" title={progress?.message || ""}>
                       {progress?.message || `正在下载 ${pct}%`}
                     </span>

@@ -53,6 +53,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type HTMLAttributes,
   type InputHTMLAttributes,
@@ -61,10 +62,11 @@ import {
 import { createPortal } from "react-dom";
 import {
   GlassButton,
+  GlassCard,
+  GlassInput,
   GlassProvider,
-  MaterialView,
   type MaterialViewProps,
-} from "@ttqtt/liquid-glass-react";
+} from "./glassKit";
 import { CloseButton, CloseGlyph } from "./CloseButton";
 import "./liquidGlassCompat.css";
 
@@ -90,16 +92,38 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
  * （`style={{ width: 90 }}`、`{ minWidth: 280, flex: 1 }` 这类都是容器的排版意图）。
  * 若把 style 落到内层 <input>，外壳仍是 `inline-flex` 且被 flex 容器压缩 ——
  * 「自动轮换」那种输入框就会变成又窄又高，和原来的尺寸对不上。
+ *
+ * 2026-12-19：内层换成官方 `GlassInput`（真玻璃 + 磨砂 + 指针点亮），
+ * 外壳仍是普通 span 只为承接宽度/边距语义。尺寸档由 `.compat-input-host` 的
+ * CSS 压回项目 28/36/44px（官方是 32/40/48），字号统一 13px。
  */
 export function Input({ size = "md", prefix, suffix, invalid, className, style, ...props }: InputProps) {
+  // UI SDK 的 Input 是 value + onValueChange 受控模型；旧库调用方传的是原生
+  // value + onChange(event)。这里做一次翻译，否则输入时内部状态不更新，
+  // 每敲一个字都会被旧的 value 覆盖（2026-12-19 实测「Ctrl+A 输入 55 得到 305」）。
+  const { value, defaultValue, onChange, ...rest } = props;
   return (
     <span
-      className={joinClass("compat-input-wrap", `compat-${size}`, invalid && "is-invalid", className)}
+      className={joinClass("compat-input-host", `compat-${size}`, invalid && "is-invalid", className)}
       style={style}
     >
-      {prefix && <span className="compat-input-affix">{prefix}</span>}
-      <input {...props} className="compat-input" aria-invalid={invalid || undefined} />
-      {suffix && <span className="compat-input-affix">{suffix}</span>}
+      <GlassInput
+        size={size}
+        className="w-full"
+        start={prefix}
+        end={suffix}
+        clearable={false}
+        shake={false}
+        tint={0.42}
+        aria-invalid={invalid || undefined}
+        {...(value !== undefined ? { value: value == null ? "" : String(value) } : {})}
+        {...(defaultValue !== undefined ? { defaultValue: String(defaultValue) } : {})}
+        onValueChange={(next: string) => {
+          // 保持旧库回调形状：调用方拿到的仍是「有 target.value 的事件对象」
+          onChange?.({ target: { value: next } } as unknown as React.ChangeEvent<HTMLInputElement>);
+        }}
+        {...(rest as ComponentProps<typeof GlassInput>)}
+      />
     </span>
   );
 }
@@ -206,31 +230,59 @@ export function Select({
 // ---------------------------------------------------------------------------
 
 /**
- * 项目内容卡片：底层使用新版官方 MaterialView，而不是实色 Card。
- * 本应用允许壁纸贯穿内容区，使用 Card 会把页面盖成大片纯白/纯黑色块；MaterialView
- * 才是上游为「不浮动但需要半透明材质」的内容容器提供的组件。
+ * 项目内容卡片（2026-12-18 起走官方 GlassCard 真玻璃）。
+ *
+ * 之前为了规避「布局盒套 GlassCard」的滚动条/背景抹除问题，把 AppCard 退成了
+ * 普通 MaterialView 半透明 div —— 结果内容卡片是一块扁平的暗色矩形，和官网
+ * Card 演示的磨砂 + 边缘折射 + 细亮边 + 柔和投影完全不一样（用户报障）。
+ * 现在 AppCard 改回官方 GlassCard（内部就是官方 GlassLayer）：
+ *   - 小卡/内容面板（Dashboard 统计、设置面板、关于页等）都用官方玻璃材质；
+ *   - 真正的大布局壳（.sidenav / .log-console / 表格）仍是普通面板，见 glassKit。
  */
 export interface AppCardProps extends Omit<MaterialViewProps, "thickness"> {
   padding?: number;
+  /** 旧材质档位：保留是为了调用方不用改；玻璃卡片统一由 GlassCard 官方光学参数渲染 */
   thickness?: MaterialViewProps["thickness"];
 }
 
 export function AppCard({
   padding = 16,
-  thickness = "thin",
-  radius = 18,
+  thickness: _thickness = "thin",
+  radius = 28,
   className,
   style,
+  children,
   ...props
 }: AppCardProps) {
+  void _thickness;
   return (
-    <MaterialView
+    <GlassCard
       {...props}
-      className={joinClass("app-material-card", className)}
-      thickness={thickness}
       radius={radius}
+      className={joinClass("app-glass-card", className)}
       style={{ padding, ...style }}
-    />
+    >
+      {children}
+    </GlassCard>
+  );
+}
+
+/**
+ * 弹窗面板（2026-12-19）：所有 `<dialog>` 的视觉面板统一走这里 ——
+ * 官方 GlassCard 真玻璃（玻璃层画布 + 折射/亮边），而不是之前只有 CSS
+ * `backdrop-filter` + 半透明底色的假玻璃（用户截图：「自动更新」弹窗不是液态玻璃）。
+ *
+ * 宽度由 `.compat-modal` 的档位决定，本组件只管面板材质；圆角沿用
+ * `.compat-modal-panel` 的 22px（同时传 rounded-[22px] 让 GlassCard 不再套默认 28px）。
+ * 高度/滚动约束（`.upd-panel` 等）挂在 className 上原样生效。
+ */
+export function ModalPanel({ className, children, ...props }: ComponentProps<typeof GlassCard>) {
+  // radius 22：glassKit 的 GlassCard 默认 14 并写成 inline style，不显式给就会把
+  // .compat-modal-panel 的 22px 圆角盖掉（实测弹窗圆角缩水成 14px）。
+  return (
+    <GlassCard radius={22} {...props} className={joinClass("compat-modal-panel", className)}>
+      {children}
+    </GlassCard>
   );
 }
 
@@ -357,7 +409,15 @@ export function Table<T>({ columns, data, rowKey, size = "md", emptyText, "aria-
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const update = () => setOverflowing(el.scrollWidth - el.clientWidth > 2);
+    // 判据必须是**表格本身**的宽度，不能用 scrollWidth：表格里玻璃控件的 canvas
+    // 会向外扩 8–10px，被计入 scrollWidth 后「放得下」也判成溢出 → sticky 列遮罩
+    // 常驻，压出异色块（2026-12-17 与滚动条同根因）。
+    const update = () => {
+      const table = el.querySelector("table");
+      setOverflowing(
+        table ? table.getBoundingClientRect().width - el.clientWidth > 2 : el.scrollWidth - el.clientWidth > 2
+      );
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
@@ -479,14 +539,14 @@ function ModalBase({
         if (closeOnOverlayClick && event.target === event.currentTarget) onOpenChange(false);
       }}
     >
-      <div className="compat-modal-panel">
+      <ModalPanel>
         <div className="compat-modal-head">
           <h2>{title}</h2>
           <CloseButton size="sm" onClick={() => onOpenChange(false)} />
         </div>
         <div className="compat-modal-body">{children}</div>
         {footer && <div className="compat-modal-footer">{footer}</div>}
-      </div>
+      </ModalPanel>
     </dialog>,
     document.body
   );

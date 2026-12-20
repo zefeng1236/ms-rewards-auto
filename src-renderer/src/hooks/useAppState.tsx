@@ -71,6 +71,13 @@ interface AppStateValue {
   refreshGlobalConfig: () => Promise<void>;
   clearLogs: () => void;
   patchAppearance: (patch: Partial<Appearance>) => Promise<void>;
+  /**
+   * 所见即所得预览：只改内存里的外观快照，**不写盘、不发 IPC**。
+   * 个性化页拖动滑块时每帧调用，让壁纸模糊/暗化/面板不透明度实时渲染；
+   * 松手后再由 patchAppearance 落盘并清掉预览。
+   */
+  previewAppearance: (patch: Partial<Appearance>) => void;
+  clearAppearancePreview: () => void;
 }
 
 const AppStateContext = createContext<AppStateValue | null>(null);
@@ -132,9 +139,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setLogs([]);
   }, []);
 
+  // 预览覆盖层与「已落盘外观」分开存：拖动时只更新覆盖层，
+  // 提交成功后用服务器返回的 appearance 覆盖并清空，避免乐观值残留。
+  const [appearanceDraft, setAppearanceDraft] = useState<Partial<Appearance> | null>(null);
+  const shownAppearance = useMemo<Appearance | null>(
+    () => (appearance ? { ...appearance, ...(appearanceDraft || {}) } : null),
+    [appearance, appearanceDraft]
+  );
+  const previewAppearance = useCallback((patch: Partial<Appearance>) => {
+    setAppearanceDraft((prev) => ({ ...(prev || {}), ...patch }));
+  }, []);
+  const clearAppearancePreview = useCallback(() => setAppearanceDraft(null), []);
+
   const patchAppearance = useCallback(async (patch: Partial<Appearance>) => {
     const r = await api.setAppearance(patch);
-    if (r?.appearance) setAppearance(r.appearance);
+    if (r?.appearance) {
+      setAppearance(r.appearance);
+      setAppearanceDraft(null);
+    }
   }, []);
 
   // ---- 每日一言 ----
@@ -275,10 +297,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     () => ({
       accounts,
       stats,
-      appearance,
+      appearance: shownAppearance,
       globalConfig,
       hitokoto,
-      hitokotoPosition: normalizePosition(appearance?.hitokotoPosition),
+      hitokotoPosition: normalizePosition(shownAppearance?.hitokotoPosition),
       logs,
       running,
       chromium,
@@ -292,11 +314,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       refreshGlobalConfig,
       clearLogs,
       patchAppearance,
+      previewAppearance,
+      clearAppearancePreview,
     }),
     [
       accounts,
       stats,
-      appearance,
+      shownAppearance,
       globalConfig,
       hitokoto,
       logs,
@@ -312,6 +336,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       refreshGlobalConfig,
       clearLogs,
       patchAppearance,
+      previewAppearance,
+      clearAppearancePreview,
     ]
   );
 

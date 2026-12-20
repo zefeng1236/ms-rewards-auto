@@ -250,16 +250,23 @@ async function runDesktopTaskInner(ctx, opts = {}) {
       try {
         const closed = await desktopBrowserCleanup.closeNew(browserBaseline);
         if (closed.length) {
-          logger.info(`桌面任务收尾：已关闭本轮拉起的浏览器窗口（PID ${closed.join(",")}）`);
+          // 措辞按事实说：PID 差集只能证明「任务期间新增」，不能证明一定是 open_in_app 拉起的
+          // （2026-12-14 实测边界：用户在任务期间自己新开浏览器进程也会进差集）。
+          // 失败轮同样会走到这里（try/finally 清理），别让玩家误以为任务跑完了。
+          logger.info(`桌面任务收尾：已按 PID 差集关闭本轮期间新增的浏览器窗口（PID ${closed.join(",")}）`);
         }
       } catch (e) {
         logger.warn(`桌面任务收尾关闭浏览器窗口失败（不影响任务结果）: ${String((e && e.message) || e).slice(0, 80)}`);
       }
     }
 
-    // 用户要求：所有方案执行完都要结束 Rewards 进程。真正跑过（非开关关闭/闸门延后）
-    // 才记冷却并 stop()；stop() 对未运行的应用是空操作，安全。
-    if (result && !result.disabled && !result.delayed) {
+    // 只有「真跑通」才记 30 分钟共享冷却并 stop() 结束 Rewards 进程。
+    // ⚠️ 2026-12-18 真机日志实证：EPERM 启动失败时插件返回 {status:"retry"}，
+    //    旧写法用 !disabled && !delayed 的负黑名单把它当成真跑过 →
+    //    ① 写冷却，下一轮提示「近期已执行（冷却中）」，失败被当成完成；
+    //    ② stop() 反过来把用户原本开着的桌面应用关掉。
+    //    与 runDesktopManual 的当日额度账本共用 desktopRunSucceeded 正白名单口径。
+    if (desktopRunSucceeded(result)) {
       desktopRuntime.markDesktopRun(Date.now());
       try {
         const desktopApp = require("./desktop-app");
@@ -267,6 +274,8 @@ async function runDesktopTaskInner(ctx, opts = {}) {
       } catch (e) {
         logger.warn(`桌面任务结束后关闭 Rewards 应用失败（不影响结果）: ${String((e && e.message) || e).slice(0, 80)}`);
       }
+    } else if (result && (result.status === "retry" || result.status === "error")) {
+      logger.info(`桌面任务未跑通（${result.status}），不记运行冷却、不结束用户原有 Rewards 应用实例`);
     }
     return result;
   } catch (e) {
@@ -317,7 +326,7 @@ async function runDesktopManualInner(ctx) {
     // 没有 notInstalled 等标记 → 被误判成真跑了、白白消耗当日额度。
     // 改成正白名单：只有插件明说 status:"done" 才算真跑，其余（retry/skip/error/
     // 未安装/未登录/冷却/仅限手动…）一律不记账。新增跳过态也不会再漏。
-    const ran = !!(result && result.status === "done");
+    const ran = desktopRunSucceeded(result);
     if (ran) {
       state.get().lastDesktopManualDate = todayNum;
       state.save();
@@ -341,6 +350,19 @@ async function runDesktopManualInner(ctx) {
  * 必须把「未启用 / 未安装 / 应用没起来 / 点了没到账 / 完成 N 项」分开说，
  * 合并成一句「未运行」会让用户以为程序漏跑了。
  */
+/**
+ * 「这一轮桌面任务真的跑通了吗」—— 全局唯一判据（正白名单）。
+ *
+ * 插件失败/跳过态会不断新增（retry / skip / error / notInstalled / notLoggedIn /
+ * 冷却 / 模式跳过…），负黑名单「排除已知跳过字段」必然漏判：
+ * 2026-11-20 在 runDesktopManual 修过一次（当日额度被白消耗），
+ * 2026-12-18 又在 runDesktopTaskInner 的冷却写入上踩到同一个坑。
+ * 只有插件明说 status:"done" 才算真跑，其余一律不记冷却 / 不消耗额度 / 不 stop。
+ */
+function desktopRunSucceeded(r) {
+  return !!(r && r.status === "done");
+}
+
 function formatDesktopLine(r) {
   if (!r) return "未运行";
   // 闸门关闭（紧急回滚时）才可能出现：老配置里 desktopApp 可能还是 true。
@@ -1349,6 +1371,7 @@ module.exports = {
   runDesktopManual,
   // 汇总文案（单独导出便于验证通知里到底写了什么）
   formatDesktopLine,
+  desktopRunSucceeded,
   desktopDetailOf,
   runAll,
   runBatch,

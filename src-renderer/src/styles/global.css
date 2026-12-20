@@ -1,3 +1,15 @@
+/* Tailwind v4：只要 theme + utilities，不要 preflight（会重置已有自定义控件基线）。
+   新液态玻璃组件的 bg-* / text-* / h-* / gap-* 等类由这里生成。 */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "../";
+
+/* Tailwind v4 的 dark: 默认走 prefers-color-scheme，而本项目由 useTheme() 在
+   <html> 上写 data-theme（dark/light），两者不一致会让系统深色 / 应用浅色时首帧闪白。
+   把 dark: 绑定到项目真源上；kit 的 controls/runtime.ts 也是按 data-theme 取色的。 */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* ==========================================================
    全局样式：主题 token + 布局骨架 + 背景层
 
@@ -62,6 +74,12 @@
   /* 折射强度从默认 40 降到 28，避免花背景扭曲文字 */
   --lg-refraction: 28;
 
+  /* 布局盒退回普通面板后需自带填充色：旧库 style.css 已移除，而 compat CSS 的
+     .app-material-card[data-thickness=thin] 仍引用 --lg-material-ultrathin。 */
+  --lg-material-ultrathin: rgb(18 22 31 / 0.82);
+  --lg-material-thin: rgb(18 22 31 / 0.78);
+  --lg-material-thick: rgb(18 22 31 / 0.9);
+
   --lg-radius-md: 14px;
   --lg-radius-lg: 22px;
   --lg-font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -98,6 +116,10 @@
   --lg-text: rgb(28 36 51 / 0.92);
   --lg-text-secondary: rgb(69 80 107 / 0.8);
   --lg-text-disabled: rgb(105 116 138 / 0.55);
+
+  --lg-material-ultrathin: rgb(255 255 255 / 0.86);
+  --lg-material-thin: rgb(255 255 255 / 0.85);
+  --lg-material-thick: rgb(255 255 255 / 0.94);
 }
 
 /* 浅色主题下关闭玻璃「反射」高光层。
@@ -293,6 +315,313 @@ body::before {
    布局骨架
    ========================================================== */
 
+/* ---- 普通面板（2026-12-17 修） ----
+   官方 layout.md：panels 是普通元素，玻璃只给控件；GlassCard 绝不当布局盒。
+   旧库 style.css 移除后 .lg-surface / .lg-material-view 没有任何填充色，
+   叠花壁纸时文字直接压在图上；kit 的 [data-glass-ready] 还会用 !important 抹背景。
+   这里给布局盒补回项目自己的底与边框（跟随 --panel-opacity），零 canvas、零溢出。
+   光晕 hook 只设 backgroundImage，与这里的 background-color 不冲突。 */
+.lg-surface,
+.lg-material-view {
+  box-sizing: border-box;
+  min-width: 0;
+  background-color: color-mix(in srgb, var(--panel) calc(var(--panel-opacity, 1) * 82%), transparent);
+  /* 无 canvas 的普通面板也要磨砂：否则壁纸里的深色山体以清晰黑块穿过半透明卡片，
+     表格 sticky 列上尤其明显（2026-12-17 用户截图「大黑块」）。 */
+  backdrop-filter: blur(12px) saturate(1.25);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.lg-material-view[data-thickness="thin"] {
+  background-color: color-mix(in srgb, var(--lg-material-ultrathin) calc(var(--panel-opacity, 1) * 100%), transparent);
+}
+.lg-material-view[data-thickness="regular"] {
+  background-color: color-mix(in srgb, var(--lg-material-thin) calc(var(--panel-opacity, 1) * 100%), transparent);
+}
+.lg-material-view[data-thickness="thick"] {
+  background-color: color-mix(in srgb, var(--lg-material-thick) calc(var(--panel-opacity, 1) * 100%), transparent);
+}
+/* 侧栏是整条 100vh 布局盒：直角、不要边框抢视觉，滚动交给自身 overflow-y */
+.sidenav.lg-surface {
+  border: 0;
+  border-radius: 0;
+}
+/* friend-logo 是 46px 图标格；内联 radius 已给圆角，别再叠 18px 内边距 */
+.friend-logo.lg-surface {
+  padding: 0;
+}
+
+/* ---- 统一深色（2026-12-19 用户定：移除浅色模式、强制深色） ----
+   浅色 CSS 代码保留在下面 :root[data-theme="light"] 规则里，但永不生效：
+   1) useTheme() 恒定返回 dark；
+   2) 这里在 :root 上钉死 color-scheme: dark，让原生控件（滚动条、数字箭头、
+      系统下拉、时间控件的原生弹层）在 Windows 浅色模式下也按深色渲染；
+      Astryx 的 light-dark() 令牌随之全部落到深色分支。
+   3) 主进程 nativeTheme.themeSource = "dark" 负责窗口标题栏与系统菜单。 */
+:root {
+  color-scheme: dark;
+}
+
+/* Astryx 时间轮的关闭动画在本项目里会丢背景（Chromium 合成层问题：
+   面板滑出途中背景不绘图，页面内容从轮盘下面透出来，看起来像「闪一下」）。
+   关闭态根据 dialog 移除 aria-modal 识别（开/闭只有这一个属性差），
+   直接把退出时长压到 0 —— 打开动画保留，关闭瞬时收起，不再闪。 */
+dialog:not([aria-modal]) .astryx-bottom-sheet {
+  transition-duration: 0s !important;
+}
+
+/* ---- 表单输入：官方 GlassInput 包进项目外壳（2026-12-19） ----
+   外壳只负责宽度/边距（旧库语义：style 落在 wrapper 上），玻璃由内层 GlassInput 画。
+   官方高度档是 32/40/48，本项目是 28/36/44；用 !important 压回项目档位
+   （GlassInput 把 height 写在 inline style 上）。字号统一 13px。 */
+.compat-input-host {
+  display: inline-flex;
+  min-width: 0;
+  width: 100%;
+  /* 玻璃层画布比宿主宽一圈（折射留白 ~47px/侧）；不裁掉的话贴右缘的输入框
+     会把 .scroll-area 的 scrollWidth 撑大 8px（2026-12-19 实测） */
+  overflow: hidden;
+}
+.compat-input-host > [data-glass-host] {
+  width: 100%;
+  height: 36px !important;
+  font-size: 13px !important;
+}
+/* 统一到 36px：玻璃胶囊太矮会显得薄、且与同行的 GlassSelect（36px）对不齐 */
+.compat-input-host.compat-sm > [data-glass-host] {
+  height: 36px !important;
+  font-size: 13px !important;
+}
+.compat-input-host.compat-lg > [data-glass-host] {
+  height: 44px !important;
+  font-size: 14px !important;
+}
+/* 数字输入不再露出系统白色上下箭头（原生 spinner 与玻璃面、深色主题都不搭）。
+   方向键调整数值仍然可用。 */
+[data-glass-host] input[type="number"]::-webkit-outer-spin-button,
+[data-glass-host] input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+[data-glass-host] input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* ---- 时间选择器（Astryx TimeInput）换成液态玻璃壳（2026-12-19 用户截图）----
+   Astryx 自带的 .astryx-time-input 是实色深底（rgb(31,31,34)）+ 描边，摆在玻璃界面里
+   就是一条黑条。这里用 GlassLayer 包一层宿主外壳（asteryxKit 的 .astryx-time-glass），
+   把内层输入区的底色/描边抹掉，让玻璃层透出来。圆角沿用 Astryx 的 8px；
+   就绪前外壳用近似底色兜底（[data-glass-ready] 会把外壳自身背景清掉）。 */
+.astryx-time-glass {
+  position: relative;
+  width: 100%;
+  border-radius: 8px;
+  /* 玻璃层画布比宿主宽一圈（折射留白），不裁剪会在设置页 .scroll-area 里
+     撑出 8px 横向溢出（实测 scrollWidth 1224 > clientWidth 1216） */
+  overflow: hidden;
+  background: rgb(31 31 34 / 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.astryx-time-glass > .astryx-field {
+  width: 100%;
+}
+.astryx-time-glass .astryx-time-input {
+  background: transparent !important;
+  border-color: transparent !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+html[data-preset="opaque"] .astryx-time-glass {
+  background: var(--panel) !important;
+  border: 1px solid var(--border);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-preset="opaque"] .astryx-time-glass > canvas {
+  display: none !important;
+}
+
+/* ---- Astryx 补位控件与项目令牌对齐（2026-12-17） ----
+   ProgressBar / Spinner 等非玻璃控件由 Astryx 提供，其默认强调色是设计系统自带的
+   蓝（rgb(0,100,224)），与项目 --accent 主题色不一致。这里只把颜色映射到项目令牌，
+   不改组件结构与动效；项目 CSS 是 unlayered，优先级高于 Astryx 的 @layer。 */
+/* 2026-12-18 用户定：所有进度条做成白色（填充纯白、轨道用中性半透明，深浅主题都可读） */
+.astryx-progress-bar-fill {
+  background-color: #ffffff;
+}
+.astryx-progress-bar-track {
+  background-color: rgba(140, 150, 170, 0.28);
+}
+.astryx-spinner {
+  flex-shrink: 0;
+}
+.astryx-spinner circle[stroke-dasharray] {
+  stroke: var(--accent);
+}
+/* 官方 GlassSelect 的容器写死 w-64（256px）；放进本项目 .form-grid 时让它吃满列宽。
+   尺寸档跟原生 .compat-select 对齐（36px 高 / 13px 字），
+   官方默认的 h-12 + text-[15px] 在本项目 13px 的密集设置页里会明显「字跑出来」。 */
+.glass-select-field {
+  width: 100%;
+  max-width: 320px;
+}
+.glass-select-field [data-glass-host] {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 8px;
+}
+.glass-select-field [data-glass-host] svg {
+  width: 14px;
+  height: 14px;
+}
+/* 标签字号/颜色对齐本项目的 .field-label（官方默认 text-sm 偏大、颜色偏亮） */
+.glass-select-field > [data-slot="select-label"],
+.glass-select-field > label,
+.glass-select-field > span:first-child {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--lg-text-secondary);
+}
+/* 选中值单行省略：长选项（如「Bing 首页判定（默认，与 MS Rewards 同源）」）
+   不能把 48px 的胶囊触发区撑成两行 */
+.glass-select-field > button[data-slot="select-trigger"] {
+  gap: 8px;
+}
+.glass-select-field [data-slot="select-value"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 紧凑型 GlassSelect（表格行 / 日志栏 / 日期选择）：隐藏标签、32px 高、按容器宽度 */
+.glass-select-compact {
+  width: 100%;
+  max-width: none;
+}
+.glass-select-compact > [data-slot="select-label"],
+.glass-select-compact > label,
+.glass-select-compact > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.glass-select-compact [data-glass-host] {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 8px;
+}
+.glass-select-compact [data-glass-host] svg {
+  width: 14px;
+  height: 14px;
+}
+/* ---- 短列表下拉：官方 GlassDropdownMenu 包装成表单字段（2026-12-18） ---- */
+.glass-choice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.glass-choice-inline {
+  display: flex;
+  min-width: 0;
+}
+.glass-choice-trigger {
+  width: 100%;
+  max-width: 320px;
+  height: 36px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.glass-choice-trigger.is-compact {
+  width: auto;
+  max-width: none;
+  height: 32px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  font-size: 12.5px;
+}
+/* 官方 Trigger 把 children（含箭头）一起包进内层 span，所以这里不能用 `> svg` */
+.glass-choice-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0.6;
+}
+.glass-choice-trigger.is-compact svg {
+  width: 13px;
+  height: 13px;
+}
+/* 官方 Trigger 内部还有一个负责「标签摇晃」的 inline-flex 包裹层，
+   不给它 min-width:0 的话长选项文字会直接从胶囊里溢出来（2026-12-18 用户截图）；
+   再让它撑满 + space-between，箭头才会贴到胶囊右缘（否则箭头顶在文字后面留一大片空） */
+.glass-choice-trigger > span {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  justify-content: space-between;
+}
+.glass-choice-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glass-choice-content {
+  max-width: min(380px, calc(100vw - 24px));
+  max-height: 340px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.glass-choice-content [role="menuitem"] {
+  gap: 10px;
+  min-height: 32px;
+  height: auto;
+  padding-block: 6px;
+  font-size: 13px;
+  white-space: normal;
+}
+/* 官方 GlassSelect 的列表项默认 h-10 / text-[15px]（弹层挂在 top layer，
+   不在 .glass-select-field 作用域内）；统一压到项目 13px / 32px 档。
+   用 min-height 而非固定高度：长选项在 320px 宽弹层里会换行，固定高度会截字 */
+[data-glass-popup] [role="option"] {
+  min-height: 32px;
+  height: auto;
+  padding-block: 6px;
+  font-size: 13px;
+}
+.glass-choice-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+}
+.glass-choice-check {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+/* 更新弹窗的居中检查/下载区沿用旧版 420px 视觉宽度 */
+.upd-checking .astryx-progress-bar {
+  width: min(100%, 420px);
+  margin-inline: auto;
+}
+
 .shell {
   position: relative;
   z-index: 1;
@@ -334,28 +663,11 @@ body::before {
   line-height: 0;
   z-index: 1;
 }
-.nav-update-badge > span {
-  display: inline-flex;
-  align-items: center;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #fff;
-  background: linear-gradient(135deg, #ff5a5f, #ff2d20);
-  box-shadow: 0 1px 4px rgba(255, 45, 32, 0.5);
-  animation: navNewPulse 1.8s ease-in-out infinite;
-}
-@keyframes navNewPulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.12); }
-}
-.nav-update-badge:hover > span,
-.nav-update-badge:focus-visible > span {
+/* 2026-12-17：NEW 改用官方 GlassBadge，玻璃体由 kit 自绘；
+   旧的自绘红色渐变/脉冲会盖住玻璃（unlayered 优先级高于 utilities），已移除。 */
+.nav-update-badge:hover,
+.nav-update-badge:focus-visible {
   filter: brightness(1.15);
-  animation: none;
 }
 
 /* 兜底所有 .compat-modal 弹窗的居中（按 UA stylesheet 应该是 absolute + margin:auto，
@@ -466,17 +778,6 @@ body::before {
   padding: 20px 0;
   text-align: center;
 }
-.upd-spinner {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 3px solid transparent;
-  border-top-color: #e8b04b;
-  animation: updSpin 0.9s linear infinite;
-}
-@keyframes updSpin {
-  to { transform: rotate(360deg); }
-}
 .upd-checking-text {
   font-size: 15px;
   font-weight: 700;
@@ -486,20 +787,6 @@ body::before {
   color: var(--lg-text-secondary);
   font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
   max-width: 420px;
-}
-/* 内置下载进度条 */
-.upd-progress-track {
-  width: min(100%, 420px);
-  height: 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-.upd-progress-bar {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent, #7c5cff);
-  transition: width 0.2s ease;
 }
 /* 结果态：圆形 accent 图标 + 标题 + 版本箭头行 */
 .upd-hero {
@@ -873,7 +1160,7 @@ body::before {
   color: var(--text, inherit);
 }
 
-/* 左下角版本号 */
+/* 侧栏版本号（紧跟一言之后） */
 .nav-version {
   padding: 0 11px;
   user-select: text;
@@ -923,8 +1210,11 @@ button.nav-version-btn:hover {
   display: block;
 }
 
+/* 2026-12-17 用户纠正：状态条 / 运行日志 / 一言 / 版本号应**紧跟「关于」下方**，
+   不该被推到侧栏最底部（中间留一大片空白）。去掉 margin-top:auto，
+   由 padding-top 承担与导航列表的间隔。 */
 .nav-foot {
-  margin-top: auto;
+  margin-top: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -977,17 +1267,6 @@ button.nav-version-btn:hover {
   gap: 2px;
   padding: 0 4px;
 }
-.nav-install-track {
-  height: 4px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  overflow: hidden;
-}
-.nav-install-fill {
-  height: 100%;
-  background: linear-gradient(to right, #1c7ed6, #60a5fa);
-  transition: width 600ms var(--lg-ease, ease);
-}
 .nav-install-speed {
   font-size: 11px;
   color: var(--lg-text-secondary, rgb(180 188 210));
@@ -1034,6 +1313,10 @@ button.nav-version-btn:hover {
 .scroll-area {
   flex: 1;
   overflow-y: auto;
+  /* 玻璃控件的画布比宿主宽一圈（折射留白），贴右缘的 GlassInput 会在滚动区撑出
+     8px 横向溢出（实测 scrollWidth 1224 > clientWidth 1216）→ 只裁掉横向溢出，
+     纵向滚动保持不变。宽表格有自己的 .compat-table-scroll，不受影响。 */
+  overflow-x: hidden;
   padding: 4px 22px 28px;
 }
 
@@ -1244,20 +1527,6 @@ button.nav-version-btn:hover {
 
 .fp-progress {
   margin-top: 12px;
-}
-
-.fp-bar {
-  height: 4px;
-  border-radius: 999px;
-  background: var(--lg-border);
-  overflow: hidden;
-}
-
-.fp-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--lg-accent);
-  transition: width 0.25s ease;
 }
 
 .fp-note {
@@ -1688,6 +1957,7 @@ button.nav-version-btn:hover {
 html[data-preset="opaque"] .sidenav,
 html[data-preset="opaque"] .log-console,
 html[data-preset="opaque"] .app-material-card,
+html[data-preset="opaque"] .app-glass-card,
 html[data-preset="opaque"] .compat-input-wrap,
 html[data-preset="opaque"] .compat-select,
 html[data-preset="opaque"] .compat-modal-panel,
@@ -1695,6 +1965,38 @@ html[data-preset="opaque"] .compat-toast {
   background: var(--panel) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+/* AppCard 改用官方 GlassCard 后，「不透明」预设要把玻璃画布关掉并恢复实心面板 */
+html[data-preset="opaque"] .app-glass-card {
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--shadow-2) !important;
+}
+html[data-preset="opaque"] .app-glass-card > canvas {
+  display: none !important;
+}
+/* 2026-12-19：输入框换成官方 GlassInput、账户日志换成 GlassCard 之后，
+   「不透明」预设也要覆盖它们（它们不带 .app-glass-card 类名）。 */
+html[data-preset="opaque"] .compat-input-host > [data-glass-host] {
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
+}
+html[data-preset="opaque"] .compat-input-host > [data-glass-host] > canvas {
+  display: none !important;
+}
+html[data-preset="opaque"] .acc-log {
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
+}
+html[data-preset="opaque"] .acc-log > canvas {
+  display: none !important;
+}
+/* 2026-12-19：弹窗面板换成官方 GlassCard（ModalPanel）后，「不透明」预设同样要关掉画布 */
+html[data-preset="opaque"] .compat-modal-panel {
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 24px 80px #0000005c !important;
+}
+html[data-preset="opaque"] .compat-modal-panel > canvas {
+  display: none !important;
 }
 
 /* ---- 主题色色板 ---- */
@@ -1747,30 +2049,22 @@ html[data-preset="opaque"] .compat-toast {
 }
 
 /* ---- 一言句子类型 chip（设置页多选） ---- */
+/* 句子类型 chips（2026-12-19 换成官方 GlassButton）：
+   玻璃体与选中态由 kit 负责（variant glass / glassProminent），
+   这里只把官方默认的 32px / 13px 压回本项目的 24px / 11.5px 密集尺寸。 */
 .hk-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+  margin-top: 6px;
 }
 .hk-chip {
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  color: var(--text-dim);
+  height: 24px;
+  padding: 0 10px;
   font-size: 11.5px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
-}
-.hk-chip:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.hk-chip.active {
-  border-color: var(--accent);
-  background: rgb(59 130 246 / 0.16);
-  color: var(--text);
+  font-weight: 500;
+  gap: 4px;
+  border-radius: 999px;
 }
 
 /* ---- 壁纸预览 ---- */
@@ -1833,15 +2127,6 @@ html[data-preset="opaque"] .compat-toast {
   transform: translateX(-50%) translateY(8px);
 }
 
-.bg-progress-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--accent, #4c8dff);
-  border-radius: 50%;
-  animation: bg-bubble-spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
 
 @keyframes bg-bubble-in {
   from {
@@ -1854,18 +2139,42 @@ html[data-preset="opaque"] .compat-toast {
   }
 }
 
-@keyframes bg-bubble-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* ---- 滑杆行 ---- */
 .range-field {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+/* 官方：RangeSlider 填满容器；塞进 86px 的列里会出现「滑块比轨道还长」。
+   网格里的滑块独占整行，其余场景也让容器吃掉剩余宽度。 */
+.form-grid > .range-field {
+  grid-column: 1 / -1;
+}
+/* .field-row > :last-child 默认 flex:none（保护开关不被压扁），面板不透明度那条
+   滑块的父级正是最后一个 .range-field，需要显式放开才能拿到整行宽度。 */
+.field-row > .range-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.commit-slider {
+  display: block;
+  flex: 1 1 160px;
+  min-width: 160px;
+  max-width: 448px;
+}
+/* 新库 Field 会额外渲染一行 label；项目 .range-field 已有标签，重复文字在
+   13px 密集设置页里把轨道挤窄。保留可访问名称，仅让这一行不占视觉高度。 */
+.commit-slider > div > div:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .range-field > span:first-child {
   font-size: 11.5px;
@@ -1969,8 +2278,12 @@ html[data-preset="opaque"] .compat-toast {
   flex-direction: column;
   height: 216px;
   flex-shrink: 0;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  /* 2026-12-19 统一风格：底部日志面板改成磨砂玻璃（CSS 版，不为它再开一张
+     canvas —— 日志本身是等宽文字，玻璃纹理只会伤可读性）。 */
+  background: color-mix(in srgb, var(--panel) 68%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: 0 -10px 28px rgb(0 0 0 / 0.22);
 }
 .log-console[hidden] {
@@ -2084,66 +2397,14 @@ html[data-preset="opaque"] .compat-toast {
 
 /* ============ 账号批量选择 & 运行态指示 ============ */
 
-/* 复选框：跟随主题的极简样式 */
-.acc-check {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  border-radius: 4px;
-  border: 1.5px solid var(--lg-border, rgb(148 163 184 / 0.4));
-  background: rgb(148 163 184 / 0.12);
-  cursor: pointer;
-  display: inline-grid;
-  place-content: center;
-  transition: background 0.15s, border-color 0.15s;
-  vertical-align: middle;
-}
-.acc-check:hover {
-  border-color: var(--accent);
-}
-.acc-check:checked {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.acc-check:checked::after {
-  content: "";
-  width: 8px;
-  height: 5px;
-  border-left: 2px solid #fff;
-  border-bottom: 2px solid #fff;
-  transform: rotate(-45deg) translate(0.5px, -0.5px);
-}
-.acc-check:indeterminate {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.acc-check:indeterminate::after {
-  content: "";
-  width: 7px;
-  height: 2px;
-  background: #fff;
-  border-radius: 1px;
-}
+/* 2026-12-19：表头全选 / 行选择复选框已换成 Astryx CheckboxInput，
+   原来的自绘 .acc-check 规则（appearance:none + ::after 勾）随之移除。 */
 
 /* 名字旁边的「正在工作」转圈 */
 .acc-working {
   display: inline-flex;
   align-items: center;
 }
-.acc-spinner {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 2px solid rgb(96 165 250 / 0.25);
-  border-top-color: var(--accent-hi, #60a5fa);
-  animation: acc-spin 0.7s linear infinite;
-}
-@keyframes acc-spin {
-  to { transform: rotate(360deg); }
-}
-
 /* 排队等待 */
 .acc-waiting {
   display: inline-flex;
@@ -2243,7 +2504,9 @@ html[data-preset="opaque"] .compat-toast {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
-  background: rgb(0 0 0 / 0.18);
+  /* 日志面板改成真玻璃后，壁纸的亮色山体会透过面板；这里加一层更实的暗衬底，
+     保证等宽日志在花色壁纸上仍然可读（2026-12-19）。 */
+  background: rgb(0 0 0 / 0.34);
 }
 .acc-log-empty {
   color: var(--lg-text-secondary, #9aa4b2);
@@ -2651,29 +2914,11 @@ html[data-preset="opaque"] .compat-toast {
   cursor: pointer;
 }
 
+/* 2026-12-19：复选框本体由 Astryx CheckboxInput 渲染（.wz-check 仅作外框容器） */
 .wz-check.on {
   border-color: var(--accent, #3b82f6);
   color: var(--text, #e9edf5);
   background: rgb(59 130 246 / 0.10);
-}
-
-.wz-check-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong, #2e3849);
-  font-size: 11px;
-  line-height: 1;
-  color: #fff;
-}
-
-.wz-check.on .wz-check-box {
-  background: var(--accent, #3b82f6);
-  border-color: var(--accent, #3b82f6);
 }
 
 /* ---- 第 3 页：声明与风险 ---- */
@@ -2864,13 +3109,6 @@ html[data-preset="opaque"] .compat-toast {
   font-size: 13px;
   cursor: pointer;
   user-select: none;
-}
-
-.wz-weak-row input {
-  width: 15px;
-  height: 15px;
-  accent-color: #ffa940;
-  cursor: pointer;
 }
 
 .wz-field {
@@ -3227,7 +3465,7 @@ html[data-preset="opaque"] .compat-toast {
   min-width: 0;
 }
 
-.wz-fp-prog .fp-bar {
+.wz-fp-prog .astryx-progress-bar {
   margin-bottom: 6px;
 }
 
@@ -3526,6 +3764,22 @@ html[data-preset="opaque"] .compat-toast {
   flex-shrink: 0;
 }
 
+/* 已弃用依赖：灰色低饱和标识 + 整行轻微压暗，仍可点开项目主页 */
+.dep-deprecated {
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgb(124 134 152 / 0.35);
+  background: rgb(124 134 152 / 0.12);
+  color: var(--muted, #7c8698);
+  filter: grayscale(1);
+  flex-shrink: 0;
+}
+.dep-item-deprecated .dep-name {
+  color: var(--muted, #7c8698);
+}
+
 .dep-desc {
   flex: 1 1 220px;
   min-width: 0;
@@ -3771,11 +4025,6 @@ html[data-preset="opaque"] .compat-toast {
 }
 
 /* 按钮 loading 圈默认只有 .85em/2px，锁屏小按钮上几乎看不见，统一放大 */
-.lg-button__spinner {
-  --lg-spin-ring-size: 1.15em;
-  --lg-spin-ring-width: 2.5px;
-}
-
 /* ====================== 登录页（左图右表单，深色玻璃 + 翻页） ====================== */
 /* 登录页固定深色观感（参照 Rewards 官方深色版式）：在页面作用域覆盖主题变量，
    让卡片里的 wz-* / hint 等通用样式在玻璃深底上依然可读，不随全局浅色主题翻车 */
@@ -3947,12 +4196,8 @@ html[data-preset="opaque"] .compat-toast {
   user-select: none;
   margin: -2px 0;
 }
-.login-remember input {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--accent, #2f7cd6);
-  cursor: pointer;
-}
+/* 复选框本体由 Astryx CheckboxInput 渲染，旧的 .login-remember input 规则
+   会误伤 CheckboxInput 内部的隐藏 <input>，已移除。 */
 /* 翻页入口 / 返回按钮 */
 .login-flip-trigger,
 .login-flip-backbtn {
@@ -4024,7 +4269,7 @@ html[data-preset="opaque"] .compat-toast {
    差别只在定位与换行策略：侧边栏可折行，右下角必须单行截断（怕浮标越铺越长）。
 
    可选位置来自 appearance.hitokotoPosition（0.14.14 起从 notice 迁到外观配置）：
-     sidebar（默认，左下角侧边栏贴底） / bottomRight（右下角贴底）
+     sidebar（默认，侧栏内紧跟导航列表） / bottomRight（右下角贴底）
      / topbar（**窗口原生标题栏**，由主进程 setTitle 绘制，本文件无对应样式）
    ========================================================== */
 .nav-hitokoto,
@@ -4101,6 +4346,8 @@ html[data-preset="opaque"] .compat-toast {
 .cal-pick-label {
   font-size: clamp(12px, 1.5cqw, 34px);
   color: var(--muted);
+  white-space: nowrap;
+  flex: none;
 }
 .cal-nav {
   display: flex;
@@ -4712,6 +4959,215 @@ html[data-preset="opaque"] .compat-toast {
 }
 .achievements-view .cal-bname { font-size: clamp(9.5px, 1.1cqw, 12px); }
 .achievements-view .cal-bcount { font-size: clamp(8.5px, 1cqw, 11px); }
+
+/* ==========================================================================
+   成就与统计：动效层（2026-12-19 用户反馈「现在连个动画都没有」）
+   - 入场动画统一用 animation-fill-mode: backwards：只负责入场，不长期占住
+     transform（否则会压掉 :hover 的 transition / 月份切换的位移）；
+   - 系统开启「减少动态效果」时统一关掉（见本段末尾 @media）。
+   ========================================================================== */
+@keyframes calFadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calGridNext {
+  from { opacity: 0.35; transform: translateX(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calGridPrev {
+  from { opacity: 0.35; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calCellIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calBadgeIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calMonthIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes calTodayPulse {
+  0%, 100% { opacity: 0.55; box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.5) inset, 0 0 0 0 rgb(255 255 255 / 0); }
+  50% { opacity: 1; box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85) inset, 0 0 14px 2px rgb(255 255 255 / 0.18); }
+}
+@keyframes calStreakPulse {
+  from { text-shadow: 0 0 10px rgb(126 220 160 / 0.28); }
+  to { text-shadow: 0 0 18px rgb(126 220 160 / 0.62); }
+}
+@keyframes calSheen {
+  0%, 55% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes calBadgeSheen {
+  0%, 70% { transform: translateX(-130%); }
+  100% { transform: translateX(130%); }
+}
+
+/* 分区入场：顶栏 / 连续签到 / 统计 / 图例 / 勋章墙错峰淡入上移 */
+.achievements-view .cal-top,
+.achievements-view .cal-streak,
+.achievements-view .cal-stats,
+.achievements-view .cal-legend,
+.achievements-view .cal-badges-col {
+  animation: calFadeUp 0.42s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+}
+.achievements-view .cal-streak { animation-delay: 0.04s; }
+.achievements-view .cal-stats { animation-delay: 0.08s; }
+.achievements-view .cal-badges-col { animation-delay: 0.12s; }
+.achievements-view .cal-legend { animation-delay: 0.16s; }
+
+/* 月份切换：整张网格按方向滑入（grid 带 key=年月，翻月时重挂载） */
+.achievements-view .cal-grid { animation: calFadeUp 0.26s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards; }
+.achievements-view .cal-grid-next { animation-name: calGridNext; }
+.achievements-view .cal-grid-prev { animation-name: calGridPrev; }
+
+/* 日期格：逐格错峰入场（--cal-i 是当日在月内的序号；封顶 24 档，月末不会等太久） */
+.achievements-view .cal-cell:not(.cal-cell-pad) {
+  animation: calCellIn 0.34s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+  animation-delay: calc(min(var(--cal-i, 0), 24) * 12ms);
+  transition: transform 0.18s var(--ease), border-color 0.18s var(--ease),
+    box-shadow 0.18s var(--ease), filter 0.18s var(--ease);
+}
+.achievements-view .cal-cell:not(.cal-cell-pad):hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.28);
+  filter: brightness(1.08);
+  z-index: 1;
+}
+.achievements-view .cal-cell:not(.cal-cell-pad):active {
+  transform: translateY(0) scale(0.98);
+  transition-duration: 0.08s;
+}
+/* 今天：呼吸描边（放在伪元素上，不跟入场动画抢 animation 属性） */
+.achievements-view .cal-today::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.6) inset;
+  animation: calTodayPulse 2.6s ease-in-out infinite;
+}
+
+/* 统计卡：入场错峰 + 悬停浮起 + 数字滚动（滚动在 StatItem 的 useCountUp 里） */
+.achievements-view .cal-stat {
+  animation: calFadeUp 0.4s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+  transition: transform 0.18s var(--ease), border-color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.achievements-view .cal-stat:nth-child(1) { animation-delay: 0.08s; }
+.achievements-view .cal-stat:nth-child(2) { animation-delay: 0.12s; }
+.achievements-view .cal-stat:nth-child(3) { animation-delay: 0.16s; }
+.achievements-view .cal-stat:nth-child(4) { animation-delay: 0.2s; }
+.achievements-view .cal-stat:nth-child(5) { animation-delay: 0.24s; }
+.achievements-view .cal-stat:hover {
+  transform: translateY(-2px);
+  border-color: rgb(255 255 255 / 0.16);
+  background: rgb(7 9 16 / 0.46);
+}
+
+/* 连续签到条：扫光 + 天数呼吸发光 */
+.achievements-view .cal-streak {
+  position: relative;
+  overflow: hidden;
+}
+.achievements-view .cal-streak::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 32%, rgb(255 255 255 / 0.08) 48%, transparent 62%);
+  transform: translateX(-100%);
+  animation: calSheen 5.5s ease-in-out 1.2s infinite;
+  pointer-events: none;
+}
+.achievements-view .cal-streak-txt b {
+  animation: calStreakPulse 2.8s ease-in-out infinite alternate;
+}
+
+/* 翻月按钮：悬停上浮、按下回弹 */
+.achievements-view .cal-nav-btn,
+.achievements-view .cal-nav-today {
+  transition: background 0.18s var(--ease), color 0.18s var(--ease),
+    transform 0.14s var(--ease), border-color 0.18s var(--ease);
+}
+.achievements-view .cal-nav-btn:hover,
+.achievements-view .cal-nav-today:hover {
+  transform: translateY(-1px);
+}
+.achievements-view .cal-nav-btn:active,
+.achievements-view .cal-nav-today:active {
+  transform: scale(0.94);
+}
+/* 月份标题：换月时重挂载（key）触发淡入上移 */
+.achievements-view .cal-nav-title {
+  animation: calMonthIn 0.26s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+}
+
+/* 勋章：逐枚错峰入场；已获得的有微弱扫光，悬停浮起 */
+.achievements-view .cal-badge {
+  animation: calBadgeIn 0.38s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+  animation-delay: calc(var(--cal-bi, 0) * 26ms);
+  transition: background 0.18s var(--ease), transform 0.18s var(--ease),
+    border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.achievements-view .cal-badge:hover {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.26);
+}
+.achievements-view .cal-badge.got {
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.16), 0 0 0 1px rgb(255 255 255 / 0.04) inset;
+}
+.achievements-view .cal-badge.got::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(115deg, transparent 36%, rgb(255 255 255 / 0.14) 50%, transparent 64%);
+  transform: translateX(-130%);
+  animation: calBadgeSheen 5.2s ease-in-out infinite;
+  animation-delay: calc(1s + var(--cal-bi, 0) * 0.4s);
+  pointer-events: none;
+}
+
+/* 读取中：转圈 + 文案居中 */
+.achievements-view .cal-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  animation: calFadeUp 0.24s var(--ease, cubic-bezier(0.22, 0.61, 0.36, 1)) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .achievements-view .cal-top,
+  .achievements-view .cal-streak,
+  .achievements-view .cal-streak::after,
+  .achievements-view .cal-streak-txt b,
+  .achievements-view .cal-stats,
+  .achievements-view .cal-stat,
+  .achievements-view .cal-grid,
+  .achievements-view .cal-cell:not(.cal-cell-pad),
+  .achievements-view .cal-today::after,
+  .achievements-view .cal-legend,
+  .achievements-view .cal-badges-col,
+  .achievements-view .cal-badge,
+  .achievements-view .cal-badge.got::after,
+  .achievements-view .cal-nav-title,
+  .achievements-view .cal-loading {
+    animation: none !important;
+  }
+  .achievements-view .cal-cell:not(.cal-cell-pad),
+  .achievements-view .cal-stat,
+  .achievements-view .cal-badge,
+  .achievements-view .cal-nav-btn,
+  .achievements-view .cal-nav-today {
+    transition: none !important;
+  }
+}
 
 @media (max-width: 720px) {
   :root[data-web="1"] .shell.shell-achievements {

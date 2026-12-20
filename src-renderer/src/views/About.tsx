@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlassButton, GlassSurface } from "@ttqtt/liquid-glass-react";
+import { GlassButton, GlassSurface } from "../components/glassKit";
 import { AppCard, Tag, toast } from "../components/liquidGlassCompat";
 import { useAppState } from "../hooks/useAppState";
 import { api } from "../api/ipc";
@@ -39,7 +39,15 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /** 直接依赖（package.json 中声明的运行时依赖） */
-const DIRECT_DEPS: { name: string; version: string; license: string; desc: string; url: string }[] = [
+const DIRECT_DEPS: {
+  name: string;
+  version: string;
+  license: string;
+  desc: string;
+  url: string;
+  /** 已弃用但仍随包分发的组件：关于页打灰色「已弃用」标识 */
+  deprecated?: boolean;
+}[] = [
   {
     name: "Electron",
     version: "31.7.7",
@@ -56,14 +64,14 @@ const DIRECT_DEPS: { name: string; version: string; license: string; desc: strin
   },
   {
     name: "React",
-    version: "19.3.0",
+    version: "19.3.1",
     license: "MIT",
     desc: "渲染层界面框架",
     url: "https://github.com/facebook/react",
   },
   {
     name: "React DOM",
-    version: "19.3.0",
+    version: "19.3.1",
     license: "MIT",
     desc: "React 的浏览器渲染实现",
     url: "https://github.com/facebook/react",
@@ -72,8 +80,16 @@ const DIRECT_DEPS: { name: string; version: string; license: string; desc: strin
     name: "@ttqtt/liquid-glass-react",
     version: "0.0.2",
     license: "MIT",
-    desc: "液态玻璃 UI 组件库（玻璃面板、按钮、卡片、开关、滑动条等全部界面控件）",
+    desc: "旧版液态玻璃 UI 组件库；新版界面控件已全部改由 liquid-glass（bilalgursen）渲染，此项仅作致谢保留",
     url: "https://github.com/Tsdsj/liquid-glass-react",
+    deprecated: true,
+  },
+  {
+    name: "liquid-glass（bilalgursen）",
+    version: "源码内置 · MIT",
+    license: "MIT",
+    desc: "新液态玻璃 UI 组件库：WebGL2 玻璃引擎 + UI SDK 行为层，本版全部玻璃控件由它渲染",
+    url: "https://github.com/bilalgursen/liquid-glass",
   },
   {
     // ⚠️ 两个内核都在分发范围（设置页可自选），一并列出。
@@ -356,7 +372,7 @@ export function About() {
           <div className="dep-list">
             {DIRECT_DEPS.map((d) => (
               <div
-                className="dep-item dep-link"
+                className={`dep-item dep-link${d.deprecated ? " dep-item-deprecated" : ""}`}
                 key={d.name}
                 role="link"
                 tabIndex={0}
@@ -372,6 +388,8 @@ export function About() {
                 <div className="dep-main">
                   <span className="dep-name">{d.name}</span>
                   <span className="dep-ver">{d.version}</span>
+                  {/* 灰色「已弃用」标识：不抢视觉，只在旧库条目上标状态 */}
+                  {d.deprecated && <span className="dep-deprecated">已弃用</span>}
                 </div>
                 <div className="dep-desc">{d.desc}</div>
                 <Tag size="sm">{d.license}</Tag>

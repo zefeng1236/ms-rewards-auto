@@ -27,11 +27,30 @@ if (!fs.existsSync(HTML) || !fs.existsSync(ASSETS)) {
 const html = fs.readFileSync(HTML, "utf8");
 const used = new Set([...html.matchAll(/assets\/([^"']+)/g)].map((m) => m[1]));
 
+// index.html 只引用入口 index-*.js/css；其余 chunk（runtime / Tooltip / cutText /
+// ProgressBarMarkTooltip / sheet-presentation …）是由入口 js 动态 import 的。
+// 只按 index.html 判定会把每一轮的 chunk 全当孤儿库留下来（2026-12-19 实测积了 11 个），
+// 所以从已使用的 js 里继续递归收集引用。
+const queue = [...used];
+while (queue.length) {
+  const name = queue.pop();
+  if (!/\.js$/.test(name)) continue;
+  const p = path.join(ASSETS, name);
+  if (!fs.existsSync(p)) continue;
+  const code = fs.readFileSync(p, "utf8");
+  for (const m of code.matchAll(/["'`.]\/?([A-Za-z0-9._-]+\.(?:js|css))["'`]/g)) {
+    if (!used.has(m[1])) {
+      used.add(m[1]);
+      queue.push(m[1]);
+    }
+  }
+}
+
 let removed = 0;
 let freed = 0;
 for (const f of fs.readdirSync(ASSETS)) {
   // 只清理 vite 生成的带 hash 产物，避免误删手工资源
-  if (!/^index-[A-Za-z0-9_-]+\.(js|css)$/.test(f)) continue;
+  if (!/^[A-Za-z0-9._-]+-[A-Za-z0-9_-]{6,}\.(js|css)$/.test(f)) continue;
   if (used.has(f)) continue;
   const p = path.join(ASSETS, f);
   const size = fs.statSync(p).size;

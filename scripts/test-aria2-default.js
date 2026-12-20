@@ -47,15 +47,19 @@ const tests = [
     assert.ok(/threads:\s*\[8\]/.test(node), "Node.js 评估包默认不是 8");
     assert.ok(/MSR_EVAL_THREADS/.test(node), "Node.js 评估包缺少显式覆盖入口");
   }],
-  ["④ aria2 同步二进制为官方 v3.1.3 且哈希匹配", () => {
+  ["④ aria2 同步二进制与 metadata 版本/哈希自洽", () => {
+    // ⚠️ 这里刻意不钉死具体版本号：`beforePack` 每次打包都会同步 aria2-next 最新正式版，
+    // 钉死版本会让「打包 → 跑测试」必然假红（2026-12-20 发 0.18.0 时踩到，打包把
+    // 3.1.3 自动升到 3.1.5）。要钉的是「metadata 自洽 + 实际二进制哈希 == 声明哈希」。
     const meta = JSON.parse(read("third_party/aria2-next/metadata.json"));
-    assert.equal(meta.tag, "v3.1.3");
-    assert.equal(meta.sha256, "a60ba810e74d99af122a86b4cdd6b034f29bff791c2b39ef8101823a66aaafb6");
+    assert.ok(/^v\d+\.\d+\.\d+$/.test(meta.tag), `tag 格式异常: ${meta.tag}`);
+    assert.equal(`v${meta.version}`, meta.tag, "version 与 tag 不一致");
+    assert.equal(meta.assetName, `aria2-next-${meta.version}-windows-x86_64.exe`, "assetName 与版本不一致");
     const crypto = require("crypto");
-    const bin = read;
-    const actual = crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, "third_party/aria2-next/win32-x64/aria2-next.exe"))).digest("hex");
-    assert.equal(actual, meta.sha256);
-    void bin;
+    const binPath = path.join(ROOT, "third_party/aria2-next/win32-x64/aria2-next.exe");
+    const actual = crypto.createHash("sha256").update(fs.readFileSync(binPath)).digest("hex");
+    assert.equal(actual, meta.sha256, "实际二进制哈希与 metadata 声明不符");
+    assert.equal(fs.statSync(binPath).size, meta.assetSize, "实际字节数与 metadata 声明不符");
   }],
 ];
 

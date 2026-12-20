@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GlassButton, GlassSwitch, GlassSurface } from "@ttqtt/liquid-glass-react";
-import { AppCard, Empty, Modal, Select, Tag, toast } from "../components/liquidGlassCompat";
+import { GlassButton, GlassCard, GlassSelect, GlassSwitch } from "../components/glassKit";
+import { AstryxSpinner } from "../components/astryxKit";
+import { AppCard, Empty, Modal, Tag, toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { useAppState } from "../hooks/useAppState";
 import { SettingsForm } from "../components/SettingsForm";
@@ -90,20 +91,24 @@ function AccountLogPanel({ accountId, accountName }: { accountId: string; accoun
   };
 
   return (
-    <GlassSurface refraction={0} radius={14} material="clear" className="acc-log">
+    // 2026-12-19：日志面板本应是内容卡，之前用 GlassSurface（普通 div）所以是纯色平板。
+    // 改成官方 GlassCard：真有折射/磨砂/亮边；.acc-log 只留布局与滚动。
+    <GlassCard className="acc-log rounded-[14px]">
       <div className="acc-log-head">
         <span className="acc-log-title">「{accountName}」运行日志</span>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div style={{ minWidth: 168 }}>
-            <Select
-              size="sm"
+            <GlassSelect
+              label="选择日志日期"
+              className="glass-select-compact"
               value={selectedDay}
-              aria-label="选择日志日期"
               options={[
                 { value: "current", label: "当前日志" },
                 ...days.map((day) => ({ value: day, label: `历史日志 · ${day}` })),
               ]}
-              onChange={(value) => void onSelectDay(value)}
+              onValueChange={(value) => {
+                if (value != null) void onSelectDay(value);
+              }}
             />
           </div>
           <span className="dim" style={{ fontSize: 11 }}>
@@ -122,7 +127,7 @@ function AccountLogPanel({ accountId, accountName }: { accountId: string; accoun
           ))
         )}
       </div>
-    </GlassSurface>
+    </GlassCard>
   );
 }
 
@@ -205,7 +210,7 @@ function GoalCard({ goal, balance }: { goal: GoalItem; balance: number }) {
   }, [fit, text]);
 
   return (
-    <GlassSurface
+    <GlassCard
       className="card-inner goal-dashboard-card"
       radius={14}
       title={`${goal.name}：${text}`}
@@ -224,7 +229,7 @@ function GoalCard({ goal, balance }: { goal: GoalItem; balance: number }) {
       >
         {text}
       </div>
-    </GlassSurface>
+    </GlassCard>
   );
 }
 
@@ -244,7 +249,7 @@ function TaskCard({
   small?: boolean;
 }) {
   return (
-    <GlassSurface className="card-inner" radius={14}>
+    <GlassCard className="card-inner" radius={14}>
       <div className="card-label">{label}</div>
       <div
         className={`card-value${small ? " small" : ""} ${done ? "ok" : ""} ${empty ? "dim" : ""}`}
@@ -252,7 +257,7 @@ function TaskCard({
         {value}
       </div>
       {sub ? <div className="card-sub">{sub}</div> : null}
-    </GlassSurface>
+    </GlassCard>
   );
 }
 
@@ -576,7 +581,9 @@ export function AccountDetail({
       <AppCard padding={16} style={{ marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div style={{ minWidth: 220, flex: 1 }}>
-            <Select
+            <GlassSelect
+              label="选择账号"
+              className="glass-select-compact"
               value={account.id}
               options={accounts.map((a) => ({
                 value: a.id,
@@ -584,8 +591,9 @@ export function AccountDetail({
                   a.state?.loggedIn ? "已登录" : "未登录"
                 } · ${a.state?.todayPoints || 0} 分`,
               }))}
-              onChange={onSelect}
-              size="sm"
+              onValueChange={(v) => {
+                if (v) onSelect(v);
+              }}
             />
           </div>
 
@@ -597,7 +605,7 @@ export function AccountDetail({
             {thisRunning && (
               <Tag size="sm" color="default">
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span className="acc-spinner" style={{ width: 11, height: 11, borderWidth: 2 }} />
+                  <AstryxSpinner size="sm" aria-label="正在工作" />
                   正在工作
                 </span>
               </Tag>

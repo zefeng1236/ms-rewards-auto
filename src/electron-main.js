@@ -3145,6 +3145,23 @@ app.whenReady().then(() => {
   }
 
   /**
+   * 强制深色（2026-12-19 用户定「移除浅色模式，给所有用户强制深色」）。
+   *
+   * 渲染层早就恒定返回 dark（hooks/useTheme.ts），但**原生外壳**仍跟随 Windows：
+   * 系统浅色模式时窗口标题栏、系统菜单、原生控件都是白的，夹在深色界面里非常突。
+   * nativeTheme.themeSource 是 Electron 唯一的原生侧开关：
+   *   - Windows 10/11 的标题栏随之变深（immersive dark mode）；
+   *   - 渲染进程的 prefers-color-scheme 变 dark，Astryx 的 light-dark() 令牌
+   *     与原生滚动条/数字箭头一起落到深色分支。
+   * 必须在第一个 BrowserWindow 创建前设置（enableSandbox 之后、registerIpc 之前）。
+   */
+  try {
+    require("electron").nativeTheme.themeSource = "dark";
+  } catch (e) {
+    console.warn("nativeTheme 设置失败：", e && e.message ? e.message : e);
+  }
+
+  /**
    * 空闲时间改由 powerMonitor 提供（2026-11-21 真机实证的修复）。
    *
    * 原实现 spawn `query.exe user` 解析「空闲时间」列，但本机该列**恒为「无」**：

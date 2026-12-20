@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
+import { AstryxCheckbox } from "./astryxKit";
 import { Modal } from "./liquidGlassCompat";
 import { api } from "../api/ipc";
 
@@ -45,14 +46,11 @@ export function ClosePrompt({ onClose }: { onClose: () => void }) {
       closeOnOverlayClick={false}
       footer={
         <div style={footerStyle}>
-          <button
-            type="button"
-            className={remember ? "wz-check on cp-remember" : "wz-check cp-remember"}
-            onClick={() => setRemember((v) => !v)}
-          >
-            <span className="wz-check-box">{remember ? "✓" : ""}</span>
-            记住我的选择
-          </button>
+          {/* 2026-12-19 用户截图：自绘方块 + ✓ 字符换成 Astryx CheckboxInput；
+              外框（.wz-check）保留原来的圆角胶囊底，勾选时描边走主题色 */}
+          <div className={remember ? "wz-check on cp-remember" : "wz-check cp-remember"}>
+            <AstryxCheckbox label="记住我的选择" checked={remember} onChange={setRemember} />
+          </div>
           <div style={{ flex: 1 }} />
           <GlassButton variant="plain" controlSize="small" onClick={() => void choose("exit")}>
             完全退出

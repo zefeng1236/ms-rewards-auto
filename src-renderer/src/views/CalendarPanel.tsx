@@ -1,11 +1,51 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AppCard, Select } from "../components/liquidGlassCompat";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { AppCard } from "../components/liquidGlassCompat";
+import { GlassSelect } from "../components/glassKit";
+import { AstryxSpinner } from "../components/astryxKit";
 import { BadgeIcon } from "../components/BadgeIcon";
 import { BADGE_META, STATUS_LEGEND, badgesOf, type BadgeMeta } from "../data/badgeMeta";
 import { api } from "../api/ipc";
 import type { Account, CalendarDay, HistorySnapshot } from "../types";
 
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+
+/**
+ * 统计数字滚动动画（2026-12-19 用户反馈「连个动画都没有」）。
+ * 首次挂载从 0 滚到目标值；切换账号/月份后从旧值滚到新值。
+ * easeOutCubic，约 650ms；系统开启「减少动态效果」时直接跳到目标值。
+ */
+function useCountUp(target: number, duration = 650) {
+  const [shown, setShown] = useState(0);
+  const shownRef = useRef(0);
+  useEffect(() => {
+    const reduce =
+      typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const from = shownRef.current;
+    if (reduce || from === target) {
+      shownRef.current = target;
+      setShown(target);
+      return;
+    }
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const v = Math.round(from + (target - from) * eased);
+      shownRef.current = v;
+      setShown(v);
+      if (p < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        shownRef.current = target;
+        setShown(target);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return shown;
+}
 
 /** 每日格子的悬浮说明 */
 function dayTitle(d: CalendarDay): string {
@@ -34,6 +74,8 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [snap, setSnap] = useState<HistorySnapshot | null>(null);
   const [loading, setLoading] = useState(false);
+  /** 翻月方向：驱动日历网格的进入动画（下一月从左进 / 上一月从右进） */
+  const [dir, setDir] = useState<1 | -1>(1);
   /** 展开/收起勋章墙 */
   const [showBadges, setShowBadges] = useState(true);
 
@@ -65,9 +107,20 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
 
   /** 翻月：month 超出 1-12 时自动进位/退位 */
   const shift = (delta: number) => {
+    setDir(delta >= 0 ? 1 : -1);
     const d = new Date(year, month - 1 + delta, 1);
     setYear(d.getFullYear());
     setMonth(d.getMonth() + 1);
+  };
+
+  /** 回到本月：同时按目标月份所在方向驱动进入动画 */
+  const backToThisMonth = () => {
+    const ty = now.getFullYear();
+    const tm = now.getMonth() + 1;
+    if (ty === year && tm === month) return;
+    setDir(ty * 12 + tm >= year * 12 + month ? 1 : -1);
+    setYear(ty);
+    setMonth(tm);
   };
 
   // 滚轮上下翻月 —— 只在月份导航条（‹ 年月 › / 回到本月）区域生效，
@@ -118,32 +171,29 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
         <div className="cal-top">
           <div className="cal-pick">
             <span className="cal-pick-label">账号</span>
-            <Select
+            <GlassSelect
+              label="账号"
+              className="glass-select-compact"
+              value={id ?? null}
               options={options}
-              value={id}
-              onChange={(v) => setId(v)}
-              size="sm"
-              aria-label="选择要查看的账号"
+              disabled={!options.length}
               placeholder={accounts.length ? undefined : "暂无账号"}
+              onValueChange={(v) => {
+                if (v) setId(v);
+              }}
             />
           </div>
           <div className="cal-nav" ref={boxRef}>
             <button className="cal-nav-btn" onClick={() => shift(-1)} aria-label="上一月" title="上一月（也可在月份栏滚轮上滑）">
               ‹
             </button>
-            <span className="cal-nav-title">
+            <span className="cal-nav-title" key={`${year}-${month}`}>
               {year} 年 {month} 月
             </span>
             <button className="cal-nav-btn" onClick={() => shift(1)} aria-label="下一月" title="下一月（也可在月份栏滚轮下滑）">
               ›
             </button>
-            <button
-              className="cal-nav-today"
-              onClick={() => {
-                setYear(now.getFullYear());
-                setMonth(now.getMonth() + 1);
-              }}
-            >
+            <button className="cal-nav-today" onClick={backToThisMonth}>
               回到本月
             </button>
           </div>
@@ -167,8 +217,8 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
           <StatItem label="追踪天数" value={snap?.stats?.trackedDays ?? 0} unit="天" />
         </div>
 
-        {/* ---- 日历网格 ---- */}
-        <div className="cal-grid">
+        {/* ---- 日历网格（key=年月：翻月时重挂载以重播进入动画；方向由 dir 决定）---- */}
+        <div key={`${year}-${month}`} className={`cal-grid cal-grid-${dir > 0 ? "next" : "prev"}`}>
           {WEEK.map((w) => (
             <div key={w} className="cal-week">
               {w}
@@ -177,12 +227,13 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
           {Array.from({ length: lead }, (_, i) => (
             <div key={`pad-${i}`} className="cal-cell cal-cell-pad" />
           ))}
-          {days.map((d) => {
+          {days.map((d, i) => {
             const isBlue = !!d.rest || (!!d.weekend && !d.workday);
             return (
               <div
                 key={d.key}
                 className={`cal-cell cal-${d.status}${d.key === snap?.today ? " cal-today" : ""}${!d.hasRecord ? " cal-norecord" : ""}${isBlue ? " cal-blue" : ""}`}
+                style={{ "--cal-i": i } as CSSProperties}
                 title={dayTitle(d)}
               >
                 <span className="cal-day">{d.day}</span>
@@ -192,7 +243,12 @@ export function CalendarPanel({ accounts }: { accounts: Account[] }) {
               </div>
             );
           })}
-          {loading ? <div className="cal-loading">读取中…</div> : null}
+          {loading ? (
+            <div className="cal-loading">
+              <AstryxSpinner size="sm" aria-label="正在读取签到记录" />
+              <span>读取中…</span>
+            </div>
+          ) : null}
         </div>
 
         {/* ---- 图例（带当月计数）---- */}
@@ -259,11 +315,16 @@ function BadgeGroup({
         </em>
       </div>
       <div className="cal-blist">
-        {list.map((b) => {
+        {list.map((b, idx) => {
           const rec = badges[b.id];
           const n = rec?.count || 0;
           return (
-            <div key={b.id} className={`cal-badge${n > 0 ? " got" : ""}`} title={`${b.name} · ${b.desc}${n > 0 ? `\n已获得 ${n} 次${rec?.last ? `，最近 ${rec.last}` : ""}` : "\n尚未获得"}`}>
+            <div
+              key={b.id}
+              className={`cal-badge${n > 0 ? " got" : ""}`}
+              style={{ "--cal-bi": idx } as CSSProperties}
+              title={`${b.name} · ${b.desc}${n > 0 ? `\n已获得 ${n} 次${rec?.last ? `，最近 ${rec.last}` : ""}` : "\n尚未获得"}`}
+            >
               <BadgeIcon iconKey={b.iconKey} tone={b.tone} size={30} dim={n === 0} />
               <span className="cal-bname">{b.name}</span>
               {n > 0 ? <span className="cal-bcount">×{n}</span> : null}
@@ -275,12 +336,13 @@ function BadgeGroup({
   );
 }
 
-/** 一枚统计卡（大数字 + 单位 + 标签） */
+/** 一枚统计卡（大数字 + 单位 + 标签）；数字带滚动动画 */
 function StatItem({ label, value, unit }: { label: string; value: number; unit?: string }) {
+  const shown = useCountUp(value);
   return (
     <div className="cal-stat">
       <div className="cal-stat-value">
-        {value}
+        {shown}
         {unit ? <span>{unit}</span> : null}
       </div>
       <div className="cal-stat-label">{label}</div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
+import { ModalPanel } from "./liquidGlassCompat";
 import { renderNotes } from "../utils/releaseNotes";
 import type { ReleaseNotesResult } from "../types";
 
@@ -47,7 +48,7 @@ export function ReleaseNotesDialog({
       {/* 宽度走 .compat-modal--lg 定宽 780，与「自动更新」弹窗同宽
           （用户 2026-10-11：既不要撑满屏幕，也不要被内容压成窄条）。
           内联 maxWidth 依旧不允许出现 —— 会把卡片卡成比别的弹窗窄一截 */}
-      <div className="compat-modal-panel" style={{ padding: 20 }}>
+      <ModalPanel style={{ padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", marginBottom: 12, gap: 8 }}>
           <div style={{ flex: 1, fontSize: 16, fontWeight: 600 }}>
             更新日志
@@ -84,7 +85,7 @@ export function ReleaseNotesDialog({
             知道了
           </GlassButton>
         </div>
-      </div>
+      </ModalPanel>
     </dialog>,
     document.body
   );

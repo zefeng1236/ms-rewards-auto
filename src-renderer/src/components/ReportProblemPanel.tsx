@@ -10,8 +10,8 @@
  *    不脱敏的日志里可能有账号 ID、推送地址密钥、Cookie 片段。
  */
 import { useEffect, useMemo, useState } from "react";
-import { GlassButton, GlassSwitch } from "@ttqtt/liquid-glass-react";
-import { Modal, Select, SelectOption, toast } from "./liquidGlassCompat";
+import { GlassButton, GlassSelect, GlassSwitch } from "./glassKit";
+import { Modal, SelectOption, toast } from "./liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import type { LogExportOptions, LogRangePreset } from "../types";
 
@@ -75,33 +75,44 @@ function DatePick({
   });
 
   // 年月日**同一行**（2026-11-06 用户要求）。
-  // .compat-select 的 CSS 写死了 width:100%，三个下拉在 flex 里会各占一整行
-  // （用户截图就是竖排三行）。必须用 inline style 覆盖成 flex 按比例分宽。
+  // 2026-12-18：三个原生 select 换官方 GlassSelect 紧凑版，横排比例分宽不变。
   // 提示文字用 flexBasis:100% 单独占下一行，不能挤进同一行把下拉压扁。
   return (
     <div className="date-pick-row" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <span className="field-label" style={{ minWidth: 52 }}>{label}</span>
-      <Select
-        size="sm"
-        style={{ width: "auto", flex: "1.3 1 0%", minWidth: 0 }}
-        value={String(y || today.getFullYear())}
-        options={years.map((n) => ({ label: `${n} 年`, value: String(n) }))}
-        onChange={(v) => setPart("y", Number(v))}
-      />
-      <Select
-        size="sm"
-        style={{ width: "auto", flex: "1 1 0%", minWidth: 0 }}
-        value={String(m || 1)}
-        options={monthOpts}
-        onChange={(v) => setPart("m", Number(v))}
-      />
-      <Select
-        size="sm"
-        style={{ width: "auto", flex: "0.85 1 0%", minWidth: 0 }}
-        value={String(d || 1)}
-        options={dayOpts}
-        onChange={(v) => setPart("d", Number(v))}
-      />
+      <div style={{ flex: "1.3 1 0%", minWidth: 0 }}>
+        <GlassSelect
+          label={`${label}年份`}
+          className="glass-select-compact"
+          value={String(y || today.getFullYear())}
+          options={years.map((n) => ({ label: `${n} 年`, value: String(n) }))}
+          onValueChange={(v) => {
+            if (v) setPart("y", Number(v));
+          }}
+        />
+      </div>
+      <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+        <GlassSelect
+          label={`${label}月份`}
+          className="glass-select-compact"
+          value={String(m || 1)}
+          options={monthOpts}
+          onValueChange={(v) => {
+            if (v) setPart("m", Number(v));
+          }}
+        />
+      </div>
+      <div style={{ flex: "0.85 1 0%", minWidth: 0 }}>
+        <GlassSelect
+          label={`${label}日期`}
+          className="glass-select-compact"
+          value={String(d || 1)}
+          options={dayOpts}
+          onValueChange={(v) => {
+            if (v) setPart("d", Number(v));
+          }}
+        />
+      </div>
       {!available.has(value) && (
         <span className="hint" style={{ color: "var(--warn, #d97706)", flexBasis: "100%" }}>
           该日期没有日志，导出内容可能为空
@@ -182,11 +193,14 @@ export function ReportProblemPanel() {
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span className="field-label" style={{ minWidth: 68 }}>时间段</span>
           <div style={{ minWidth: 190 }}>
-            <Select
-              size="sm"
+            <GlassSelect
+              label="时间段"
+              className="glass-select-compact"
               value={preset}
               options={PRESETS}
-              onChange={(v) => setPreset(v as LogRangePreset)}
+              onValueChange={(v) => {
+                if (v) setPreset(v as LogRangePreset);
+              }}
             />
           </div>
         </div>

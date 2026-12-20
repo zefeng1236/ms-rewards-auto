@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { AppCard, toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { NumberField, SelectField, TextField } from "../components/fields";

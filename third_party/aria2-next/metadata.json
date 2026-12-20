@@ -1,14 +1,14 @@
 {
   "repo": "AnInsomniacy/aria2-next",
-  "tag": "v3.1.3",
-  "version": "3.1.3",
-  "assetName": "aria2-next-3.1.3-windows-x86_64.exe",
-  "assetSize": 18380800,
-  "sha256": "a60ba810e74d99af122a86b4cdd6b034f29bff791c2b39ef8101823a66aaafb6",
-  "publishedAt": "2026-11-30T06:33:44Z",
-  "tarballUrl": "https://api.github.com/repos/AnInsomniacy/aria2-next/tarball/v3.1.3",
-  "zipballUrl": "https://api.github.com/repos/AnInsomniacy/aria2-next/zipball/v3.1.3",
-  "sourceArchiveUrl": "https://codeload.github.com/AnInsomniacy/aria2-next/tar.gz/refs/tags/v3.1.3",
-  "htmlUrl": "https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.1.3",
-  "syncedAt": "2026-12-02T13:38:36.229Z"
+  "tag": "v3.1.5",
+  "version": "3.1.5",
+  "assetName": "aria2-next-3.1.5-windows-x86_64.exe",
+  "assetSize": 18385920,
+  "sha256": "d75ad2c0df54f55bfbbac368b891328e4d5cedafce2b7f78ce58663474b5b9ca",
+  "publishedAt": "2026-12-15T07:48:14Z",
+  "tarballUrl": "https://api.github.com/repos/AnInsomniacy/aria2-next/tarball/v3.1.5",
+  "zipballUrl": "https://api.github.com/repos/AnInsomniacy/aria2-next/zipball/v3.1.5",
+  "sourceArchiveUrl": "https://codeload.github.com/AnInsomniacy/aria2-next/tar.gz/refs/tags/v3.1.5",
+  "htmlUrl": "https://github.com/AnInsomniacy/aria2-next/releases/tag/v3.1.5",
+  "syncedAt": "2026-12-20T13:42:24.206Z"
 }

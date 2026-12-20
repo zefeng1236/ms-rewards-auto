@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
+import { AstryxProgressBar } from "./astryxKit";
 import { AppCard, Tag, toast } from "./liquidGlassCompat";
 import { NumberField, SelectField, SwitchField } from "./fields";
 import { api } from "../api/ipc";
@@ -548,9 +549,7 @@ export function FingerprintBrowserPanel() {
               progress &&
               pct < 100 && (
                 <div className="fp-progress">
-                  <div className="fp-bar">
-                    <div className="fp-bar-fill" style={{ width: `${pct}%` }} />
-                  </div>
+                  <AstryxProgressBar label="指纹浏览器下载进度" value={pct} isLabelHidden />
                   <div className="hint" title={progress.message || ""}>
                     {progress.message || `正在下载 ${pct}%`}
                   </div>

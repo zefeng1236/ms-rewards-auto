@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
+import { ModalPanel } from "./liquidGlassCompat";
 import { CloseButton } from "./CloseButton";
 import { api } from "../api/ipc";
 import { renderNotes } from "../utils/releaseNotes";
@@ -73,7 +74,7 @@ export function UpdatePromptDialog({
   return createPortal(
     <dialog ref={ref} className="compat-modal compat-modal--lg" onCancel={dismiss} onClose={dismiss}>
       {/* 宽度走 .compat-modal--lg 定宽 780（与「自动更新」「更新日志」两个弹窗同宽） */}
-      <div className="compat-modal-panel" style={{ padding: 20 }}>
+      <ModalPanel style={{ padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
           <div style={{ flex: 1, fontSize: 16, fontWeight: 600 }}>
             {ready ? `新版本 ${payload.version} 已就绪` : `发现新版本 ${payload.version}`}
@@ -109,7 +110,7 @@ export function UpdatePromptDialog({
             </GlassButton>
           ) : null}
         </div>
-      </div>
+      </ModalPanel>
     </dialog>,
     document.body
   );

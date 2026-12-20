@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { GlassButton } from "@ttqtt/liquid-glass-react";
+import { GlassButton } from "./glassKit";
 import { toast } from "./liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { clearSavedRecoveryKey } from "../api/web";

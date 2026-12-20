@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { GlassButton, GlassSwitch } from "@ttqtt/liquid-glass-react";
-import { AppCard, Empty, Input, Table, Tag, toast, type TableColumn } from "../components/liquidGlassCompat";
+import { GlassButton, GlassInput, GlassSwitch } from "../components/glassKit";
+import { AstryxCheckbox, AstryxSpinner } from "../components/astryxKit";
+import { AppCard, Empty, Table, Tag, toast, type TableColumn } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { useAppState } from "../hooks/useAppState";
 import { AskTextModal } from "../components/AskTextModal";
@@ -32,7 +33,7 @@ function NameIndicator({ status }: { status: AccountRunStatus | null }) {
   if (status.status === "running") {
     return (
       <span className="acc-working" title="正在工作">
-        <span className="acc-spinner" aria-label="正在工作" />
+        <AstryxSpinner size="sm" aria-label="正在工作" />
       </span>
     );
   }
@@ -225,25 +226,23 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
       {
         key: "select",
         title: (
-          <input
-            type="checkbox"
-            className="acc-check acc-check-all"
+          // 2026-12-19：自绘 <input type=checkbox> 统一换成 Astryx CheckboxInput
+          // （半选态用 value="indeterminate"，不再手动写 ref.indeterminate）
+          <AstryxCheckbox
+            label="全选当前账号"
+            isLabelHidden
             checked={allChecked}
-            ref={(el) => {
-              if (el) el.indeterminate = !allChecked && someChecked;
-            }}
-            onChange={(e) => toggleAll(e.target.checked)}
-            aria-label="全选当前账号"
+            indeterminate={!allChecked && someChecked}
+            onChange={(c) => toggleAll(c)}
           />
         ),
-        width: 40,
+        width: 44,
         render: (a) => (
-          <input
-            type="checkbox"
-            className="acc-check"
+          <AstryxCheckbox
+            label={`选择账号 ${a.name}`}
+            isLabelHidden
             checked={selected.has(a.id)}
-            onChange={(e) => toggleOne(a.id, e.target.checked)}
-            aria-label={`选择账号 ${a.name}`}
+            onChange={(c) => toggleOne(a.id, c)}
           />
         ),
       },
@@ -527,12 +526,16 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
             <div className="block-sub">勾选账号可批量串行运行，账号间随机间隔 20–60 秒</div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <Input
+            {/* 官方 GlassInput（type）：这个框是「边打字边过滤表格」的单值输入，
+                用 32px 的 sm 档；GlassSearch（find）是多层结果面板的命令面板式检索，
+                换成它会把实时过滤改成结果点选，属交互退化。 */}
+            <GlassInput
               size="sm"
               placeholder="搜索账号名称…"
               value={kw}
-              onChange={(e) => setKw(e.target.value)}
-              style={{ width: 160 }}
+              onValueChange={setKw}
+              clearLabel="清空搜索"
+              className="!w-40"
               aria-label="搜索账号"
             />
             <GlassButton variant="glassProminent" controlSize="small"

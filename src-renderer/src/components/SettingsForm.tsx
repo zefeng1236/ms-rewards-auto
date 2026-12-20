@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { GlassButton, GlassSwitch } from "@ttqtt/liquid-glass-react";
-import { Input, InputNumber, Modal, Select, SelectOption } from "./liquidGlassCompat";
-import { NumberField, Section, SelectField, SwitchField, TextField, TimeField } from "./fields";
+import { GlassButton, GlassSwitch } from "./glassKit";
+import { Input, InputNumber, Modal, SelectOption } from "./liquidGlassCompat";
+import { GlassChoiceMenu, NumberField, Section, SelectField, SwitchField, TextField, TimeField } from "./fields";
 import { DesktopAppMissingDialog } from "./DesktopAppMissingDialog";
 import { CloseGlyph } from "./CloseButton";
 import { api } from "../api/ipc";
@@ -905,7 +905,15 @@ export function SettingsForm({
                 </div>
                 <div className="field-block">
                   <span className="field-label">比较对象</span>
-                  <Select size="sm" value="balance" options={SCOPE_OPTIONS} disabled />
+                  <GlassChoiceMenu
+                    label="比较对象"
+                    hideLabel
+                    compact
+                    disabled
+                    value="balance"
+                    options={SCOPE_OPTIONS}
+                    onChange={() => {}}
+                  />
                 </div>
                 <div className="field-block">
                   <span className="field-label">目标值</span>

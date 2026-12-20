@@ -154,7 +154,17 @@ async function main() {
   );
 }
 
-main().catch((e) => {
+// 2026-12-18：冷却收口改成 status==="done" 正白名单后，manual 用例会动态
+// require("./desktop-app") 并 stop()。loadRunner 的桩只在加载期间生效，必须把这个
+// 叶子桩保持到 runner 调用结束，否则测试会真的去结束用户开着的 Rewards 应用进程。
+const realLoad = Module._load;
+Module._load = function (request) {
+  if (request === "./desktop-app") return { stop: async () => {} };
+  return realLoad.apply(this, arguments);
+};
+(async () => {
+  try { await main(); } finally { Module._load = realLoad; }
+})().catch((e) => {
   console.error("test:desktop-window FAILED:", e && e.stack ? e.stack : e);
   process.exit(1);
 });

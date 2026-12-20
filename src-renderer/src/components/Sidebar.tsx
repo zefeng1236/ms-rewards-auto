@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { GlassButton, GlassSurface } from "@ttqtt/liquid-glass-react";
+import { GlassBadge, GlassButton, GlassSurface } from "./glassKit";
+import { AstryxProgressBar } from "./astryxKit";
 import { toast } from "./liquidGlassCompat";
 import { UpdateDialog } from "./UpdateDialog";
 import { api, IS_WEB } from "../api/ipc";
@@ -413,7 +414,10 @@ return (
             title={`发现新版本 ${updateInfo.latestVersion}`}
             onClick={() => setUpdateOpen(true)}
           >
-            <span>NEW</span>
+            {/* 官方 GlassBadge（flow）：官方允许「一个短词」，NEW 正好；
+                用 !h / !w / !text 覆写默认 22×64 尺寸以贴合 logo 角标，
+                badge 自身 pointer-events-none，点击仍由外层 button 接收。 */}
+            <GlassBadge className="!h-4 !w-9 !text-[9.5px]">NEW</GlassBadge>
           </button>
         )}
       </div>
@@ -496,12 +500,11 @@ return (
             </span>
             {fpDownloading && (
               <div className="nav-install-meta" title={fpProg?.message || "环境拟真浏览器下载进度"}>
-                <div className="nav-install-track">
-                  <div
-                    className="nav-install-fill"
-                    style={{ width: `${typeof fpProg?.pct === "number" ? Math.min(99, fpProg.pct) : 0}%` }}
-                  />
-                </div>
+                <AstryxProgressBar
+                  label="环境拟真浏览器下载进度"
+                  value={typeof fpProg?.pct === "number" ? Math.min(99, fpProg.pct) : 0}
+                  isLabelHidden
+                />
                 {fpProg?.speed != null && fpProg.speed > 0 && (
                   <span className="nav-install-speed">{formatBytes(fpProg.speed)}/s</span>
                 )}
@@ -542,12 +545,11 @@ return (
             </GlassButton>
             {progress && progress.pct != null && progress.pct < 100 && (
               <div className="nav-install-meta" title="下载进度（主进程实时推送）">
-                <div className="nav-install-track">
-                  <div
-                    className="nav-install-fill"
-                    style={{ width: `${Math.min(99, progress.pct)}%` }}
-                  />
-                </div>
+                <AstryxProgressBar
+                  label="Chromium 下载进度"
+                  value={Math.min(99, progress.pct)}
+                  isLabelHidden
+                />
                 {progress.speed != null && progress.speed > 0 && (
                   <span className="nav-install-speed">
                     {formatBytes(progress.speed)}/s
@@ -603,7 +605,7 @@ return (
           </button>
         )}
 
-        {/* 一言（左下角位置，默认）：贴在侧边栏最底部、版本号正上方。
+        {/* 一言（侧栏位置，默认）：紧跟导航列表（「关于」下方）、版本号正上方。
             多行显示不截断 —— 侧栏宽度有限但纵向空间富余，小字折行比一排省略号更好读 */}
         {hitokoto && hitokotoPosition === "sidebar" && (
           <div className="nav-hitokoto hk-clickable" title="点击复制" onClick={copyHitokoto}>
@@ -611,7 +613,7 @@ return (
           </div>
         )}
 
-        {/* 左下角版本号（运行时读主进程，与窗口标题同源；点它打开自动更新弹窗）。
+        {/* 版本号（运行时读主进程，与窗口标题同源；点它打开自动更新弹窗）。
             UI 不拼前缀 v —— 上游接口漏剥前导 v 时会拼出 "VV0.13.15" 双 V
             （2026-10-03 用户反馈，selfcheck 守卫不准 UI 拼 v）。*/}
         <button
