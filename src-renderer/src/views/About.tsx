@@ -310,7 +310,7 @@ export function About() {
             <img className="about-logo" src="./icon.png" alt="" draggable={false} />
             <div style={{ minWidth: 0 }}>
               <div className="about-name">MS Rewards Auto</div>
-              <div className="about-ver">版本 v{appVersion} · MIT License</div>
+              <div className="about-ver">版本 v{appVersion} · MITNC-1.1</div>
               <div className="hint" style={{ marginTop: 6 }}>
                 Electron + Playwright 多账户自动任务工具。本软件为个人学习交流用途的开源项目，
                 <b>非Microsoft官方授权产品</b>，与 Microsoft Corporation 无任何关联。
@@ -656,9 +656,10 @@ export function About() {
         </div>
         <AppCard padding={16}>
           <div className="hint" style={{ lineHeight: 1.7 }}>
-            本软件以 MIT 许可证开源发布，源码托管于 GitHub。软件按「现状」提供，不附带任何
-            明示或默示的担保。使用本软件产生的风险由使用者自行承担，请遵守 Microsoft
-            服务条款与当地法律法规。
+            本软件自有代码以 MITNC-1.1（MIT + No Capture）许可证授权发布（属源码可用许可，非 OSI
+            标准开源许可，排除条款见仓库 LICENSE），源码托管于 GitHub；第三方组件仍按各自原始许可证授权。
+            软件按「现状」提供，不附带任何明示或默示的担保。使用本软件产生的风险由使用者自行承担，请遵守
+            Microsoft 服务条款与当地法律法规。
           </div>
           <div className="about-actions">
             <GlassButton variant="glass" controlSize="small"

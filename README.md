@@ -7,7 +7,7 @@
 [![CI](https://github.com/zefeng1236/ms-rewards-auto/actions/workflows/ci.yml/badge.svg)](https://github.com/zefeng1236/ms-rewards-auto/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zefeng1236/ms-rewards-auto?label=%E6%9C%80%E6%96%B0%E7%89%88)](https://github.com/zefeng1236/ms-rewards-auto/releases)
 [![Platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%C2%B7%20Docker-0078d4)](https://github.com/zefeng1236/ms-rewards-auto)
-[![License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MITNC--1.1-orange)](LICENSE)
 
 **当前版本：V0.18.1（正式版）** · [下载安装包](https://github.com/zefeng1236/ms-rewards-auto/releases) · [Docker 部署](docker/README.md) · [完整更新日志](CHANGELOG.md)
 
@@ -292,6 +292,11 @@ node src/main.js browser        # 检查 Chromium
 
 ## 许可证
 
-MIT
+本项目自有代码自 2026-12-27 起采用 **[MITNC-1.1（MIT + No Capture License）](LICENSE)**（SPDX 标识 `LicenseRef-MITNC-1.1`）。
 
-> 第三方开源组件、字体与素材的许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 属于**源码可用（source-available）许可证**，不是 OSI 认证的开源许可证；GitHub 会将仓库许可证显示为 `Other`，属预期现象。
+- 对非「被排除方」授予 MIT 式的使用、复制、修改、合并、发布、分发、再许可与出售自由；对符合 Section 2(a) 条件（施加非对称研究限制或非对称 VIP 门禁的基础模型实体及其关联方等）保留全部权利并排除其使用，具体定义、安全港与纠正恢复条款以 `LICENSE` 英文原文为准。
+- **第三方组件例外**：内嵌的 `liquid-glass` 相关源码、npm 依赖及其他第三方组件仍按各自原始许可证（如 MIT）授权，不受本许可证排除条款约束。
+- **不溯及既往**：`v0.18.1` 及更早发布的版本仍按当时的 MIT 许可证授权（MIT 授权不可撤销）；本变更适用于此后版本的自有代码。
+
+> 第三方开源组件、内嵌源码组件、字体与素材的许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

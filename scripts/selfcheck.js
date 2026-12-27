@@ -1746,10 +1746,25 @@ const noticesPath = path.join(ROOT, "THIRD_PARTY_NOTICES.md");
 checkTrue("根目录存在 LICENSE 文件", fs.existsSync(licensePath));
 checkTrue("根目录存在 THIRD_PARTY_NOTICES.md（第三方声明）", fs.existsSync(noticesPath));
 checkTrue(
-  "LICENSE 为 MIT 许可正文",
+  "LICENSE 为 MITNC-1.1（MIT + No Capture）许可正文，版权行已替换且 package.json 指向 LICENSE",
   fs.existsSync(licensePath) &&
-    /MIT License/.test(fs.readFileSync(licensePath, "utf8")) &&
-    /Permission is hereby granted/.test(fs.readFileSync(licensePath, "utf8"))
+    /MIT \+ No Capture License \(MITNC-1\.1\)/.test(fs.readFileSync(licensePath, "utf8")) &&
+    /SPDX-License-Identifier: LicenseRef-MITNC-1\.1/.test(fs.readFileSync(licensePath, "utf8")) &&
+    /NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS/.test(fs.readFileSync(licensePath, "utf8")) &&
+    /permission is hereby granted/i.test(fs.readFileSync(licensePath, "utf8")) &&
+    /Copyright \(c\) 2026 MS Rewards Auto contributors/.test(fs.readFileSync(licensePath, "utf8")) &&
+    !/Copyright \(c\) 2026 The Shop/.test(fs.readFileSync(licensePath, "utf8")) &&
+    pkgRaw.license === "SEE LICENSE IN LICENSE",
+  "MITNC-1.1 为自定义非 OSI 许可证：package.json license 应为 SEE LICENSE IN LICENSE，且排除条款与版权行齐备"
+);
+checkTrue(
+  "许可证触点一致（README / THIRD_PARTY_NOTICES / CONTRIBUTING / About 标明 MITNC-1.1 与第三方例外）",
+  /MITNC-1\.1/.test(fs.readFileSync(path.join(ROOT, "README.md"), "utf8")) &&
+    /MITNC-1\.1/.test(fs.readFileSync(noticesPath, "utf8")) &&
+    /不受 MITNC 条款约束/.test(fs.readFileSync(noticesPath, "utf8")) &&
+    /MITNC-1\.1/.test(fs.readFileSync(path.join(ROOT, "CONTRIBUTING.md"), "utf8")) &&
+    /MITNC-1\.1/.test(fs.readFileSync(path.join(ROOT, "src-renderer", "src", "views", "About.tsx"), "utf8")) &&
+    !/以 MIT 许可证开源发布/.test(fs.readFileSync(path.join(ROOT, "src-renderer", "src", "views", "About.tsx"), "utf8"))
 );
 checkTrue(
   "build.files 白名单包含 LICENSE 与 THIRD_PARTY_NOTICES.md（否则打不进包）",

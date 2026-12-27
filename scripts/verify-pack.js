@@ -324,11 +324,12 @@ jsHasHaloSelector:
   aria2MetadataHasVersion: !!aria2Meta.tag && !!aria2Meta.version,
   aria2CopyingExists: fs.existsSync(path.join(aria2ResDir, "COPYING")),
   aria2NoticesHasVersion: !!aria2Meta.version && noticesSrc.includes(`### aria2-next — ${aria2Meta.version}`),
-  asarLicenseIsMit: (() => {
+  asarLicenseIsMitnc: (() => {
     const p = path.join(outDir, "LICENSE");
     if (!fs.existsSync(p)) return false;
     const t = fs.readFileSync(p, "utf8");
-    return /MIT License/.test(t) && /Permission is hereby granted/.test(t);
+    return t === fs.readFileSync("LICENSE", "utf8") &&
+      /MITNC-1\.1/.test(t) && /NO CAPTURE EXCLUSION/.test(t);
   })(),
   // 0.9.4.9：全局设置白屏根因（数据层）。GLOBAL_DEFAULTS 必须含 goals.items:[] 兜底，
   // 否则旧配置只有 { enable: true } 时 deepMerge 补不回 items。
@@ -509,7 +510,7 @@ const checks = {
   aria2MetadataHasVersion: result.aria2MetadataHasVersion,
   aria2CopyingExists: result.aria2CopyingExists,
   aria2NoticesHasVersion: result.aria2NoticesHasVersion,
-  asarLicenseIsMit: result.asarLicenseIsMit,
+  asarLicenseIsMitnc: result.asarLicenseIsMitnc,
   jsHasGoalsDefensive: result.jsHasGoalsDefensive,
   asarGlobalConfigHasGoals: result.asarGlobalConfigHasGoals,
   cssHasFriendLogoPad0: result.cssHasFriendLogoPad0,

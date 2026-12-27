@@ -2,7 +2,19 @@
 
 本文件列出 MS Rewards Auto（以下简称「本软件」）在构建与分发过程中使用或随安装包分发的第三方组件及其许可。
 
-本软件自身代码按 **MIT License** 分发（见根目录 `LICENSE`）。
+本软件自有代码按 **MITNC-1.1（MIT + No Capture License）** 授权（见根目录 `LICENSE`）。
+**本许可证仅适用于本项目的自有代码与原创文件**；下列第三方组件（含源码内嵌组件、npm 依赖与外部浏览器内核）仍按各自原始许可证授权，不受 MITNC 条款约束。
+
+## 源码内嵌组件（随应用源码与构建产物分发）
+
+### liquid-glass UI 组件库（内嵌于 `src-renderer/src/components/liquid-glass/`）
+- **许可**：MIT
+- **仓库**：https://github.com/bilalgursen/liquid-glass
+- **用途**：液态玻璃 UI 组件（GlassCard / GlassButton / GlassActionButton / GlassSelect / GlassDialog / GlassTabs 等）与 WebGL2 光学引擎。各文件头保留上游 `COPY VERBATIM. MIT` 与仓库链接声明。
+- **内部进一步引用的上游（同为 MIT）**：
+  - Distortion Waves 0.1.0 — Copyright (c) 2026 Jakub Antalik（`https://github.com/Jakubantalik/Libraries.dev`，`glass-wave-model.ts` / `glass-wave-renderer.ts` 内完整保留其 MIT 许可文本）；
+  - Glisse（`https://github.com/0kzh/glisse`，玻璃 tint / frost / bezel 参数参考）；
+  - glimm（`https://glimm.dev`，Noman Ijaz）与 Glass HQ `liquid-glass` 0.0.2（部分视觉效果参数与页面效果移植，源文件注释内标明 MIT 出处）。
 
 ## 运行时依赖（随应用分发）
 
