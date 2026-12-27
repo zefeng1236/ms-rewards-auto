@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { GlassButton, GlassInput, GlassSwitch } from "../components/glassKit";
+import { GlassActionButton, GlassButton, GlassInput, GlassSwitch } from "../components/glassKit";
 import { AstryxCheckbox, AstryxSpinner } from "../components/astryxKit";
 import { AppCard, Empty, Table, Tag, toast, type TableColumn } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
@@ -138,28 +138,52 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
     });
   };
 
+  // 2026-12-20：任务运行按钮（运行选中 / 行内 ▶）改官方 Action Button。
+  // 失败时抛错让按钮进 error 态；自己发起的那一轮不传 disabled，避免 running 一置位
+  // 就把 pending 动效压成 40% 透明度。
+  const [selfRunningId, setSelfRunningId] = useState<string | null>(null);
+  const [selfSelRunning, setSelfSelRunning] = useState(false);
+
   const onRun = async (id: string) => {
-    const r = await api.run(id);
-    if (!r.ok) toast.error(r.error || "运行失败");
-    else toast.success("运行完成");
-    await refreshAccounts();
+    setSelfRunningId(id);
+    try {
+      const r = await api.run(id);
+      if (!r.ok) {
+        toast.error(r.error || "运行失败");
+        await refreshAccounts();
+        throw new Error(r.error || "运行失败");
+      }
+      toast.success("运行完成");
+      await refreshAccounts();
+    } finally {
+      setSelfRunningId(null);
+    }
   };
 
   const onRunSelected = async () => {
     const ids = accounts.filter((a) => selected.has(a.id)).map((a) => a.id);
     if (ids.length === 0) {
       toast.error("请先勾选要运行的账号");
-      return;
+      throw new Error("请先勾选要运行的账号");
     }
-    const r = await api.runSelected(ids);
-    if (!r.ok && !(r as { aborted?: boolean }).aborted) {
-      toast.error(r.error || "运行失败");
-    } else if ((r as { aborted?: boolean }).aborted) {
-      toast.info("任务已停止");
-    } else {
-      toast.success("所选账号已全部运行完成");
+    setSelfSelRunning(true);
+    try {
+      const r = await api.runSelected(ids);
+      if (!r.ok && !(r as { aborted?: boolean }).aborted) {
+        toast.error(r.error || "运行失败");
+        await refreshAccounts();
+        throw new Error(r.error || "运行失败");
+      } else if ((r as { aborted?: boolean }).aborted) {
+        toast.info("任务已停止");
+        await refreshAccounts();
+        throw new Error("任务已停止");
+      } else {
+        toast.success("所选账号已全部运行完成");
+      }
+      await refreshAccounts();
+    } finally {
+      setSelfSelRunning(false);
     }
-    await refreshAccounts();
   };
 
   const onToggle = async (a: Account, v: boolean) => {
@@ -373,13 +397,21 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
         align: "right",
         render: (a) => (
           <div className="account-actions">
-            <GlassButton variant="glassProminent" controlSize="small" radius={9}
-              onClick={() => void onRun(a.id)}
-              disabled={running}
+            {/* 2026-12-20：行内 ▶ 改官方 Action Button（水滴融进按钮体 → 运行中转圈 → 成功打勾，3 秒后恢复） */}
+            <GlassActionButton
+              size="sm"
+              tint={0.32}
+              className="text-white acc-run-action"
+              pendingLabel="运行中"
+              successLabel="完成"
+              errorLabel="失败"
+              resetAfter={3000}
+              onAction={() => onRun(a.id)}
+              disabled={running && selfRunningId !== a.id}
               title="运行此账号"
             >
-              ▶
-            </GlassButton>
+              运行
+            </GlassActionButton>
             <GlassButton variant="glass" controlSize="small" radius={9}
               onClick={() => onOpenAccount?.(a.id)}
               title="查看详情"
@@ -538,13 +570,21 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
               className="!w-40"
               aria-label="搜索账号"
             />
-            <GlassButton variant="glassProminent" controlSize="small"
-              onClick={() => void onRunSelected()}
-              disabled={running || selected.size === 0}
+            {/* 2026-12-20：运行选中改官方 Action Button（运行中 → 已完成 → 3 秒恢复） */}
+            <GlassActionButton
+              size="sm"
+              tint={0.32}
+              className="text-white"
+              pendingLabel="运行中"
+              successLabel="已完成"
+              errorLabel="未完成"
+              resetAfter={3000}
+              onAction={onRunSelected}
+              disabled={selected.size === 0 || (running && !selfSelRunning)}
               title={selected.size === 0 ? "先勾选要运行的账号" : "串行运行勾选账号"}
             >
-              ▶ 运行选中{selected.size > 0 ? ` (${selected.size})` : ""}
-            </GlassButton>
+              {`运行选中${selected.size > 0 ? ` (${selected.size})` : ""}`}
+            </GlassActionButton>
             <GlassButton variant="glass" controlSize="small" onClick={() => setAddOpen(true)}>
               ＋ 新增账号
             </GlassButton>

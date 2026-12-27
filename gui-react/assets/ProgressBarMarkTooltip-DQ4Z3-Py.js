@@ -1,0 +1,1 @@
+import{Tooltip as e}from"./Tooltip-BMtn8R1X.js";import{v as t}from"./index-Bi_QADoM.js";var n=t();function r({content:t,children:r}){return(0,n.jsx)(e,{content:t,placement:`above`,focusTrigger:`always`,children:r})}export{r as default};

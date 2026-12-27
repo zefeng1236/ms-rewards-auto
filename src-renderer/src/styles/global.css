@@ -1949,6 +1949,14 @@ button.nav-version-btn:hover {
   padding-inline: 14px;
 }
 
+/* 官方 Action Button 的标签盒靠 Tailwind 的 box-content + p-4/-m-4 抵消（宽度 = 文字宽）。
+   项目全局 `* { box-sizing: border-box }` 是无层样式，压过 Tailwind utilities 层
+   → 标签宽度被 16px padding 吃掉，「运行选中」被裁成「运行选」、行内「运行」只剩「运」。
+   只对 Action Button 的标签盒补回 content-box，不动其他元素。 */
+button[data-glass-host] > span.box-content {
+  box-sizing: content-box;
+}
+
 /* ---- 外观预设（CSS 层） ----
    液态玻璃（normal）是默认样式，无需额外规则；
    opaque 强制所有面板实心。切换即时可见。 */

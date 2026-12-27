@@ -416,12 +416,22 @@ checkTrue(
     /let spawnError = null;/.test(daSrc) &&
       /catch \(e\) \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动被系统拒绝/.test(daSrc) &&
       /child\.on\("error", \(e\) => \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动失败/.test(daSrc) &&
-      /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/.test(daSrc),
+      /if \(spawnError\) return runFallbackAndReturn\(\);/.test(daSrc),
     "原来 error 只 warn 且继续空等 30s 报「端口未就绪」，同步 throw 被上层静默吞掉 → 用户见 EPERM 而日志无记录"
   );
   checkTrue(
+    "桌面应用直接 spawn EPERM/EACCES 被拒后必须自动降级系统包激活通道（Invoke-CommandInDesktopPackage 带 argv 开关）",
+    /async function tryPackageLaunch\(/.test(daSrc) &&
+      /Invoke-CommandInDesktopPackage -PackageFamilyName \$pfn -AppId \$appId -Command/.test(daSrc) &&
+      /--edge-webview-switches=\$\{BROWSER_ARG\}/.test(daSrc) &&
+      /WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/.test(daSrc) &&
+      /cleanupHost\(\);/.test(daSrc) &&
+      /tryPackageLaunch,/.test(daSrc),
+    "2026-12-26 用户 0.18.0 真机日志：直接 spawn WindowsApps 内 exe 同步 throw EPERM，必须走包激活降级而非直接报错关开关"
+  );
+  checkTrue(
     "EPERM/EACCES 翻译成可操作原因（安全软件 / 目录执行权限），不再伪装成超时",
-    /function describeSpawnError\(e, exePath\)/.test(daSrc) &&
+    /function describeSpawnError\(e, exePath/.test(daSrc) &&
       /code === "EPERM" \|\| code === "EACCES"/.test(daSrc) &&
       /安全软件/.test(daSrc) &&
       /describeSpawnError,/.test(daSrc)
@@ -11001,6 +11011,27 @@ checkTrue(
       pkg.scripts["test:desktop-cooldown"] === "node scripts/test-desktop-cooldown.js" &&
       fs.existsSync(path.join(ROOT, "scripts", "test-desktop-cooldown.js")),
     "旧负黑名单把 EPERM 的 {status:'retry'} 当成真跑过 → 写 30 分钟冷却、stop() 掉用户原有应用，下一轮提示「近期已执行（冷却中）」，失败被当成完成"
+  );
+}
+
+/* ============ 任务运行按钮改官方 Action Button（2026-12-20 用户指定） ============ */
+{
+  const kit = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "glassKit.tsx"), "utf8");
+  const dash = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "views", "Dashboard.tsx"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "styles", "global.css"), "utf8");
+  checkTrue(
+    "任务运行按钮（运行选中 / 行内运行）走官方 GlassActionButton，成功后 3 秒恢复",
+    // 用户 2026-12-20：「任务运行指 运行选中 和这个小的」——两处都改 Action Button
+    /GlassActionButton as KitGlassActionButton/.test(kit) &&
+      /export const GlassActionButton = KitGlassActionButton;/.test(kit) &&
+      (dash.match(/<GlassActionButton\b/g) || []).length >= 2 &&
+      (dash.match(/resetAfter=\{3000\}/g) || []).length >= 2 &&
+      !/▶\s*运行选中/.test(dash) &&
+      !/onClick=\{\(\) => void onRun\(/.test(dash) &&
+      // 项目全局 * { box-sizing: border-box } 是无层样式，会盖掉 Tailwind 的 box-content，
+      // Action Button 的标签盒宽度被 padding 吃掉 → 「运行选中」被裁成「运行选」
+      /button\[data-glass-host\]\s*>\s*span\.box-content\s*\{[^}]*box-sizing:\s*content-box/.test(css),
+    "官方 Action Button 的标签盒依赖 box-content + p-4/-m-4 抵消；缺了 content-box 补丁文字会被裁掉；resetAfter 不是 3000 则成功后不会 3 秒恢复"
   );
 }
 

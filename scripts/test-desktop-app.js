@@ -252,6 +252,41 @@ function stubsFor(sc) {
       setImmediate(() => cb(null, out, ""));
     },
     spawn(file, args, opts) {
+      // 包激活降级通道（powershell.exe -Command ... Invoke-CommandInDesktopPackage）单独建模，
+      // 不污染直接 exe spawn 的 spawnArgs / spawnEnv 断言。
+      if (/powershell/i.test(String(file)) && JSON.stringify(args).includes("Invoke-CommandInDesktopPackage")) {
+        sc.pkgCalls = (sc.pkgCalls || 0) + 1;
+        sc.pkgScript = args[args.length - 1];
+        sc.pkgOpts = opts;
+        const hasExplicitPkg = Boolean(
+          sc.pkgSuccess || sc.pkgThrow || sc.pkgError || sc.pkgHang || sc.pkgExitCode != null
+        );
+        const pkgThrow = sc.pkgThrow || (!hasExplicitPkg && sc.spawnThrow);
+        if (pkgThrow) {
+          const e = new Error(`spawn ${pkgThrow}`);
+          e.code = pkgThrow;
+          throw e;
+        }
+        const h = {};
+        const kid = {
+          on(ev, cb) { h[ev] = cb; },
+          unref() {},
+          kill() { sc.pkgKilled = (sc.pkgKilled || 0) + 1; },
+          stderr: { on(ev, cb) { if (ev === "data" && sc.pkgStderr) cb(Buffer.from(sc.pkgStderr)); } },
+        };
+        const pkgAsyncErr = sc.pkgError || (!hasExplicitPkg && sc.spawnErrorCode);
+        if (pkgAsyncErr) {
+          setImmediate(() => { const e = new Error(`spawn ${pkgAsyncErr}`); e.code = pkgAsyncErr; if (h.error) h.error(e); });
+        } else if (sc.pkgExitCode != null) {
+          setImmediate(() => { if (h.exit) h.exit(sc.pkgExitCode); });
+        } else if (sc.pkgSuccess) {
+          // 真实时序（2026-12-27 本机实测）：Invoke-CommandInDesktopPackage 拉起目标后约 0.6s 以 exit 0 返回，
+          // Rewards 作为独立 GUI 进程继续启动，约 1~2 秒后 CDP 端口才就绪。
+          setImmediate(() => { if (h.exit) h.exit(0); });
+          setTimeout(() => { sc.portReady = true; }, 1200);
+        }
+        return kid;
+      }
       sc.spawnEnv = opts && opts.env;
       sc.spawnArgs = args;
       sc.spawnExe = String(file);
@@ -740,21 +775,58 @@ async function main() {
     assert.ok(/boom/.test(mod.describeSpawnError(new Error("boom"), "x.exe")));
   });
 
-  await test("反例：启动失败日志降回 warn / 去掉 spawnError 早退 → 守卫变红", async () => {
+  // ㉛ 2026-12-26 用户 0.18.0 真机日志：spawn 直接同步 throw EPERM（exe=WindowsApps\...exe）。
+  // 直接通道被拒后自动降级到系统包激活通道（Invoke-CommandInDesktopPackage）并注入调试开关。
+  await test("spawn EPERM 后自动走包激活备用通道：带参拉起并返回 ok(via=package)", async () => {
+    const sc = scenario({ portReady: false, spawnThrow: "EPERM", pkgSuccess: true });
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(sc));
+    const r = await mod.ensureStarted({ allowRestart: true, startTimeoutMs: 5000 });
+    assert.equal(r.ok, true, `包激活成功应返回 ok=true，实际=${JSON.stringify(r)}`);
+    assert.equal(r.via, "package");
+    assert.equal(sc.pkgCalls, 1, "包激活通道只应尝试一次");
+    assert.ok(/Invoke-CommandInDesktopPackage/.test(sc.pkgScript), "备用脚本必须调用 Invoke-CommandInDesktopPackage");
+    assert.ok(/--edge-webview-switches=--remote-debugging-port=9333/.test(sc.pkgScript), "备用通道必须注入 argv 调试开关");
+    assert.ok(/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/.test(sc.pkgScript), "备用通道必须同时设 WebView2 环境变量");
+    assert.equal(sc.pkgOpts && sc.pkgOpts.windowsHide, true, "PowerShell 宿主窗口必须隐藏（不是隐藏 Rewards 窗口）");
+    assert.ok(sc.logs.some((l) => l.includes("已通过系统包激活通道启动")), "成功降级必须落 INFO 日志");
+  });
+
+  await test("直接通道与包激活通道都被拒：返回合并原因，不伪装成端口超时", async () => {
+    const sc = scenario({ portReady: false, spawnThrow: "EPERM", pkgExitCode: 1, pkgStderr: "Access is denied" });
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(sc));
+    const t0 = Date.now();
+    const r = await mod.ensureStarted({ allowRestart: true, startTimeoutMs: 30000 });
+    assert.equal(r.ok, false);
+    assert.ok(/EPERM/.test(r.reason) && /安全软件/.test(r.reason), `主原因必须保留，实际=${r.reason}`);
+    assert.ok(/备用通道/.test(r.reason) && /Access is denied/.test(r.reason), `备用原因也必须给出，实际=${r.reason}`);
+    assert.ok(Date.now() - t0 < 5000, "包激活明确失败后不该继续空等");
+    assert.ok(sc.logs.some((l) => l.includes("桌面应用包激活备用通道也未成功")));
+  });
+
+  await test("包激活宿主一直不通端口：超时后杀掉 PowerShell 宿主，不残留后台进程", async () => {
+    const sc = scenario({ portReady: false, spawnThrow: "EPERM", pkgHang: true });
+    const mod = loadWithStubs(DESKTOP_FILE, stubsFor(sc));
+    const r = await mod.ensureStarted({ allowRestart: true, startTimeoutMs: 1800 });
+    assert.equal(r.ok, false);
+    assert.ok(/超时未就绪/.test(r.reason), `应包含备用通道超时原因，实际=${r.reason}`);
+    assert.ok((sc.pkgKilled || 0) >= 1, "超时后必须 kill 挂住的 PowerShell 宿主");
+  });
+
+  await test("反例：启动失败日志降回 warn / 去掉 spawnError 早退或去掉包激活降级 → 守卫变红", async () => {
     const src = fs.readFileSync(DESKTOP_FILE, "utf8");
     const guard = (s) =>
       /let spawnError = null;/.test(s) &&
       /catch \(e\) \{\s*spawnError = e;\s*logger\.error\(`桌面应用启动被系统拒绝/.test(s) &&
-      /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/.test(s);
+      /if \(spawnError\) return runFallbackAndReturn\(\);/.test(s) &&
+      /Invoke-CommandInDesktopPackage/.test(s);
     assert.equal(guard(src), true);
     const old = src
       .replace("logger.error(`桌面应用启动被系统拒绝", "logger.warn(`桌面应用启动被系统拒绝")
-      .replace(
-        /if \(spawnError\) return \{ ok: false, reason: describeSpawnError\(spawnError, exePath\), restarted \};/,
-        "// 旧写法：继续空等"
-      );
+      .replaceAll("if (spawnError) return runFallbackAndReturn();", "// 旧写法：去掉早退或降级");
     assert.notEqual(old, src, "注入失败：没找到要还原的写法");
     assert.equal(guard(old), false);
+    const noFallback = src.replace(/Invoke-CommandInDesktopPackage/g, "Start-Process");
+    assert.equal(guard(noFallback), false, "移除包激活降级后守卫必须变红");
   });
 
   console.log(lines.join("\n"));

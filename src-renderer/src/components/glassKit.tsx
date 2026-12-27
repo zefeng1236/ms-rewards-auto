@@ -19,6 +19,7 @@ import {
   GlassButton as KitGlassButton,
   GlassButtonGroup as KitGlassButtonGroup,
   GlassButtonGroupItem as KitGlassButtonGroupItem,
+  GlassActionButton as KitGlassActionButton,
   GlassBadge as KitGlassBadge,
   GlassCard as KitGlassCard,
   GlassTabs as KitGlassTabs,
@@ -236,6 +237,9 @@ export const GlassButtonGroupItem = KitGlassButtonGroupItem;
 export const GlassBadge = KitGlassBadge;
 export const GlassSelect = KitGlassSelect;
 export const GlassInput = KitGlassInput;
+// 2026-12-20：任务运行按钮（「运行选中」与行内 ▶）改用官方 Action Button：
+// 箭头是独立水滴，按下融进按钮体、运行中转圈、成功打勾，resetAfter 后恢复。
+export const GlassActionButton = KitGlassActionButton;
 
 // 2026-12-18 补：下拉菜单按「长列表 → Select / 短列表 → DropdownMenu」分流
 // （用户指定）。官方 DropdownMenu 的 UI/动效/键盘行为原样透传，业务只用接入层。

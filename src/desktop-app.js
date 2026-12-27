@@ -87,6 +87,7 @@ function addSkipToday(forms) {
 // ===== 常量（selfcheck 会对这些做断言，改动需同步守卫）=====
 const CDP_PORT = 9333;
 const PACKAGE_NAME = "Microsoft.24183918CCDA"; // 包名不含 "Rewards"，别用 *Rewards* 去查
+const DEFAULT_APP_ID = "MicrosoftRewards"; // manifest 里 Application 的 Id，仅作兜底（优先实时查）
 const EXE_NAME = "microsoft-rewards-desktop.exe";
 const CDP_BASE = `http://127.0.0.1:${CDP_PORT}`;
 const BROWSER_ARG = `--remote-debugging-port=${CDP_PORT}`;
@@ -278,12 +279,33 @@ async function ensureStarted(opts = {}) {
    * 全试过都不开端口；改用 ① 后 1.5 秒即就绪。两者同值、last-one-wins 无害，
    * 保留 ② 作兼容兜底。
    */
-  // spawn 的失败有两种形态：同步 throw 与异步 error 事件。两者都必须落日志并
-  // 立刻返回可读原因 —— 2026-11-29 用户反馈「spawn EPERM 无法执行」时整份导出日志
-  // 里一条记录都没有：异常被上层 catch 静默吞掉，error 事件只 warn 且继续空等 30s，
-  // 最后报「端口未就绪」，把权限问题伪装成了超时问题。
+  // spawn 的失败有两种形态：同步 throw 与异步 error 事件。两者都必须落日志 ——
+  // 2026-11-29 用户反馈「spawn EPERM 无法执行」时整份导出日志里一条记录都没有。
+  // ⚠️ 2026-12-26 用户 0.18.0 真机反馈：直接 spawn WindowsApps 下的 exe 在部分机器上
+  //    被系统拒绝（Node 里 UV_EPERM 不在异步白名单，会同步 throw EPERM）。
+  //    此时不能立刻判死，先走「系统包激活」备用通道（Invoke-CommandInDesktopPackage），
+  //    由 Windows 包激活上下文代为拉起并注入 --edge-webview-switches（本机 1.2s 实测就绪）。
+  //    备用通道也失败才返回 describeSpawnError（合并两条通道的原因），且同样不空等超时。
   let spawnError = null;
   let child = null;
+  let fallbackTried = false;
+
+  const runFallbackAndReturn = async () => {
+    if (fallbackTried) return { ok: false, reason: describeSpawnError(spawnError, exePath), restarted };
+    fallbackTried = true;
+    const fb = await tryPackageLaunch(exePath, { timeoutMs: startTimeoutMs });
+    if (fb.ok) {
+      logger.info("已通过系统包激活通道启动 Rewards 桌面应用（直接 exe 启动被拒后的自动降级）");
+      return { ok: true, restarted, via: "package" };
+    }
+    logger.error(`桌面应用包激活备用通道也未成功: ${fb.reason || "未知原因"}`);
+    return {
+      ok: false,
+      reason: describeSpawnError(spawnError, exePath, fb.reason),
+      restarted,
+    };
+  };
+
   try {
     child = spawn(exePath, [`--edge-webview-switches=${BROWSER_ARG}`], {
       // ⚠️ BROWSER_ARG 自带 "--" 前缀，不能再补一次（曾拼成 ----remote-debugging-port=9333）。
@@ -293,7 +315,8 @@ async function ensureStarted(opts = {}) {
       // ⚠️ 绝对不要加 windowsHide:true（2026-11-01 踩）：
       // 它是 GUI 应用，隐藏窗口后 WebView2 的视口会塌成一条（实测 innerHeight=40），
       // 页面里的卡片全部落在视口外 → Playwright 判定不可点击 → 每项都 click 超时。
-      // 端口照样能开、数据照样能读，只有「点」会失败，症状很容易被误判成选择器有问题。
+      // 注意：这只约束「直接 spawn exe」通道；包激活降级通道里的 windowsHide:true
+      // 只隐藏中间的 PowerShell 宿主黑框，不影响系统激活器拉起的 GUI 窗口。
     });
   } catch (e) {
     spawnError = e;
@@ -306,33 +329,140 @@ async function ensureStarted(opts = {}) {
     });
     child.unref();
   }
-  if (spawnError) return { ok: false, reason: describeSpawnError(spawnError, exePath), restarted };
+  if (spawnError) return runFallbackAndReturn();
 
   const deadline = Date.now() + startTimeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
-    // 启动已经失败就别再空等到超时：立刻把真实原因（如 EPERM）交还给调用方
-    if (spawnError) return { ok: false, reason: describeSpawnError(spawnError, exePath), restarted };
+    // 启动已经失败就别再空等到超时：立刻走备用通道，备用也不行才交回真实原因
+    if (spawnError) return runFallbackAndReturn();
     if (await isPortReady()) return { ok: true, restarted };
   }
+  // 超时末尾若出现异步 spawnError，同样先尝试备用通道
+  if (spawnError) return runFallbackAndReturn();
   return { ok: false, reason: "应用已启动但调试端口未就绪", restarted };
 }
 
 /**
- * 把 spawn 的错误翻译成人能操作的原因（纯函数，便于离线断言）。
- * EPERM/EACCES 在 Windows 上几乎都是「安全软件拦截」或「当前用户对应用目录无执行权限」
- * （Rewards 是 MSIX 包，exe 落在受保护的 WindowsApps 下），不是网络或超时问题。
+ * 包激活降级启动（不直接对 WindowsApps 下的 exe 调 CreateProcess）。
+ *
+ * 用系统自带 Appx 模块的 `Invoke-CommandInDesktopPackage` 在包身份下创建进程：
+ *   - 创建动作由系统包执行上下文完成，绕过「第三方进程直接 spawn WindowsApps 内 exe」
+ *     被权限 / 包身份 / 部分安全软件策略拒绝（EPERM）的问题，且无需管理员权限；
+ *   - `-Args` 传 `--edge-webview-switches=...`，同时设子进程环境变量
+ *     `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 作双通道注入；
+ *   - PowerShell 宿主窗口 `windowsHide: true`（藏的是黑框，不是 Rewards 窗口）。
+ *
+ * 宿主生命周期（2026-12-27 本机对比实测，别再改错）：
+ *   `Invoke-CommandInDesktopPackage` 把 GUI 目标进程拉起后**自身约 0.6~0.8s 就以 exit code=0 返回**，
+ *   被拉起的 Rewards 是独立进程，约第 2 秒 CDP 端口才就绪。
+ *   ⇒ 收到 `exit 0` **必须继续等端口**（绝不能当成目标已退出判失败）；
+ *     只有 `error` 事件或 `exit` 非零退出码才代表激活本身失败、可立即早退不空等。
+ * 超时清理只 kill 仍挂住的 PowerShell 宿主（若早已 exit 0 则 kill 是 no-op），绝不杀 Rewards 进程。
+ *
+ * @param {string} exePath
+ * @param {{ timeoutMs?: number }} [opts]
+ * @returns {Promise<{ ok: boolean, reason?: string }>}
  */
-function describeSpawnError(e, exePath) {
+async function tryPackageLaunch(exePath, opts = {}) {
+  const timeoutMs = Math.max(1500, Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : START_TIMEOUT_MS);
+  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+  // 语句之间用换行分隔（PowerShell 换行即语句结束，避免 join(" ") 漏分号拼出语法错误）；
+  // OutputEncoding 设 UTF8，否则中文系统下 stderr 的 GBK 中文被 Node 按 UTF-8 读会乱码。
+  const psScript = [
+    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8",
+    "$ErrorActionPreference='Stop'",
+    "try {",
+    `$pkg = Get-AppxPackage -Name ${q(PACKAGE_NAME)} -ErrorAction Stop`,
+    "$pfn = $pkg.PackageFamilyName",
+    "$appId = ((Get-AppxPackageManifest $pkg).Package.Applications.Application | Select-Object -First 1).Id",
+    `if (-not $appId) { $appId = ${q(DEFAULT_APP_ID)} }`,
+    `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ${q(BROWSER_ARG)}`,
+    `Invoke-CommandInDesktopPackage -PackageFamilyName $pfn -AppId $appId -Command ${q(exePath)} -Args ${q(`--edge-webview-switches=${BROWSER_ARG}`)}`,
+    "} catch { [Console]::Error.WriteLine('MSR_PKGERR: ' + $_.Exception.Message); exit 1 }",
+  ].join("\n");
+
+  let child = null;
+  let hostFailed = false;
+  let stderrTail = "";
+  try {
+    child = spawn("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-WindowStyle", "Hidden", "-Command", psScript,
+    ], {
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+  } catch (e) {
+    return { ok: false, reason: `包激活宿主启动失败（${(e && e.message) || e}）` };
+  }
+
+  const cleanupHost = () => {
+    try { child.kill(); } catch { /* 已退出 */ }
+  };
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    child.on("error", (e) => {
+      hostFailed = true;
+      finish({ ok: false, reason: `包激活宿主不可用（${(e && e.message) || e}）` });
+    });
+    if (child.stderr && typeof child.stderr.on === "function") {
+      child.stderr.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-400); });
+    }
+    child.on("exit", (code) => {
+      // exit 0 = 激活请求已被系统接受，宿主正常返回；目标 GUI 进程独立启动中，继续等端口。
+      if (Number(code) === 0) return;
+      hostFailed = true;
+      const rawErr = String(stderrTail || "");
+      const m = rawErr.match(/MSR_PKGERR:\s*([^\r\n]+)/);
+      const detail = (m ? m[1] : rawErr.replace(/^\s*\+.*$/gm, "").replace(/\s+/g, " "))
+        .trim().slice(0, 160);
+      finish({
+        ok: false,
+        reason: `包激活通道启动失败（code=${code}${detail ? `：${detail}` : ""}）`,
+      });
+    });
+
+    (async () => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        await sleep(1000);
+        if (settled) return;
+        if (hostFailed) { cleanupHost(); return; }
+        if (await isPortReady()) {
+          try { child.unref(); } catch { /* 测试桩可能无 unref */ }
+          return finish({ ok: true });
+        }
+      }
+      if (settled) return;
+      cleanupHost();
+      finish({ ok: false, reason: "包激活通道拉起后调试端口超时未就绪" });
+    })();
+  });
+}
+
+/**
+ * 把 spawn 的错误翻译成人能操作的原因（纯函数，便于离线断言）。
+ * EPERM/EACCES 在 Windows 上是系统拒绝直接创建该进程（安全软件拦截、WindowsApps
+ * 目录执行策略或包身份限制）。第 3 参可附备用通道的失败说明，便于用户一次看清两条路。
+ */
+function describeSpawnError(e, exePath, fallbackReason) {
   const code = e && e.code ? String(e.code) : "";
+  const extra = fallbackReason ? `（备用通道：${String(fallbackReason).slice(0, 120)}）` : "";
   if (code === "EPERM" || code === "EACCES") {
-    return `系统拒绝启动 Rewards 桌面应用（${code}）：多为安全软件拦截，或当前用户对应用目录无执行权限；` +
-      `请在安全软件中放行本软件与 Rewards 应用，或改用管理员身份运行后重试`;
+    return `系统拒绝启动 Rewards 桌面应用（${code}）${extra}：` +
+      `多为安全软件拦截或权限限制；请将本软件加入安全软件信任区、以管理员身份运行本软件后重试，并重新打开桌面任务开关`;
   }
   if (code === "ENOENT") {
-    return `找不到 Rewards 桌面应用可执行文件（${exePath || "路径为空"}），请确认已安装微软 Rewards 应用`;
+    return `找不到 Rewards 桌面应用可执行文件（${exePath || "路径为空"}）${extra}，请确认已安装微软 Rewards 应用`;
   }
-  return `桌面应用启动失败（${code || (e && e.message) || "未知错误"}）`;
+  return `桌面应用启动失败（${code || (e && e.message) || "未知错误"}）${extra}`;
 }
 
 /**
@@ -1204,6 +1334,7 @@ module.exports = {
   resolveExePath,
   isPortReady,
   ensureStarted,
+  tryPackageLaunch,
   describeSpawnError,
   stop,
   ensureViewport,
