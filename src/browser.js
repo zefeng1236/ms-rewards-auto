@@ -302,6 +302,7 @@ async function openContext(ctx, headless, opts) {
   // 网络出口（2026-12-15，参考 magpie netproxy / netguard）：任务浏览器是否绕开系统代理，
   // 以及 TUN 识别 + IPv4 优先。探测失败一律 fail-open，绝不擅自改变既有代理行为。
   const netCfg = ((ctx && ctx.config && typeof ctx.config.get === "function" ? ctx.config.get() : {}) || {}).network || {};
+  let releaseEgress = null;
   try {
     const egress = await netEgress.resolveEgress(netCfg, {
       // 可注入：离线回归用假探针，避免为测出口决策去跑真实 PowerShell
@@ -309,7 +310,8 @@ async function openContext(ctx, headless, opts) {
       // 关掉 TUN 适配时给空输入，跳过 Get-NetAdapter/Get-NetRoute 探测
       tunInput: netCfg.tunAware === false ? { adapters: [], routes: [] } : undefined,
     });
-    netEgress.setRuntimeEgress(egress);
+    if (typeof netEgress.pushRuntimeEgress === "function") releaseEgress = netEgress.pushRuntimeEgress(egress);
+    else netEgress.setRuntimeEgress(egress);
     const egressArgs = netEgress.chromiumArgs(egress.decision);
     if (egressArgs.length) {
       // 用户自设 MS_REWARDS_CHROMIUM_ARGS 里若带代理参数，本功能决策优先：
@@ -323,7 +325,7 @@ async function openContext(ctx, headless, opts) {
     }
     logger.info(`网络出口: ${egress.diagnostic}`);
   } catch (e) {
-    netEgress.setRuntimeEgress(null);
+    if (releaseEgress) { try { releaseEgress(); } catch {} releaseEgress = null; }
     logger.warn(`网络出口探测失败，保持既有代理行为: ${String((e && e.message) || e).slice(0, 80)}`);
   }
   if (isFp) {
@@ -372,7 +374,23 @@ async function openContext(ctx, headless, opts) {
   // 注意不能依赖 playwright 自己解析环境变量，它不认 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   launchOpts.executablePath = executable;
 
-  const context = await chromium.launchPersistentContext(tempDir, launchOpts);
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(tempDir, launchOpts);
+  } catch (e) {
+    if (releaseEgress) { try { releaseEgress(); } catch {} releaseEgress = null; }
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+    throw e;
+  }
+  // 上下文被直接 close 或 closeContext 关闭时，释放本轮进程级出口引用，绝不污染后续无关账号请求
+  let egressReleased = false;
+  const releaseOnce = () => {
+    if (egressReleased) return;
+    egressReleased = true;
+    if (releaseEgress) { try { releaseEgress(); } catch {} releaseEgress = null; }
+  };
+  if (context && typeof context.once === "function") context.once("close", releaseOnce);
+  const releaseHandleEgress = () => { releaseOnce(); };
 
   // 去自动化补丁：**只在普通 Chromium 回落路径注入；环境拟真浏览器模式一次都不注入**。
   //
@@ -435,7 +453,7 @@ async function openContext(ctx, headless, opts) {
     logger.warn(`注册页面引导失败（不影响主流程）: ${e.message}`);
   }
 
-  return { context, executable, headless, tempDir, isFp };
+  return { context, executable, headless, tempDir, isFp, releaseEgress: releaseHandleEgress };
 }
 
 /**
@@ -468,6 +486,7 @@ function sanitizeCookies(cookies) {
 /** 关闭上下文并删除临时 profile（磁盘上不留会话痕迹） */
 async function closeContext(handle) {
   if (!handle) return;
+  try { if (typeof handle.releaseEgress === "function") handle.releaseEgress(); } catch {}
   // 0.14：环境拟真浏览器上下文出栈时 -1，让后台 staging 切换判定立刻松绑
   if (handle.isFp && fpBrowser && typeof fpBrowser.notifyFpContext === "function") {
     try { fpBrowser.notifyFpContext(-1); } catch {}

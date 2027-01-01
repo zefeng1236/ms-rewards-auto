@@ -82,20 +82,21 @@ export function LaunchSettings() {
                 : "仅开机自启时生效"}
             </div>
           </div>
-          <div className="range-field">
+          <div className="range-field is-compact">
             <InputNumber
               value={cfg.launchDelay}
               min={0}
               max={600}
               step={1}
               size="sm"
+              style={{ width: 96 }}
               onChange={(v) => void onChange({ launchDelay: Number(v) || 0 })}
             />
             <span className="rng-val">秒</span>
           </div>
         </div>
 
-        <div className="field-row" style={{ marginTop: 12, alignItems: "flex-start" }}>
+        <div className="field-row" style={{ marginTop: 12 }}>
           <div style={{ minWidth: 0 }}>
             <div>点击 × 关闭主窗口时</div>
             <div className="hint">{CLOSE_OPTIONS.find((o) => o.key === cfg.closeAction)?.desc}</div>

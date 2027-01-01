@@ -60,6 +60,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Theme as AstryxTheme } from "@astryxdesign/core/theme";
 import {
   GlassButton,
   GlassCard,
@@ -67,7 +68,10 @@ import {
   GlassProvider,
   type MaterialViewProps,
 } from "./glassKit";
+import { OpaquePresetContext } from "./presetContext";
+import { OPAQUE_ASTRYX_THEME } from "./astryxTheme";
 import { CloseButton, CloseGlyph } from "./CloseButton";
+import type { AppearancePreset } from "../types";
 import "./liquidGlassCompat.css";
 
 export type LegacySize = "sm" | "md" | "lg";
@@ -119,8 +123,14 @@ export function Input({ size = "md", prefix, suffix, invalid, className, style, 
         {...(value !== undefined ? { value: value == null ? "" : String(value) } : {})}
         {...(defaultValue !== undefined ? { defaultValue: String(defaultValue) } : {})}
         onValueChange={(next: string) => {
-          // 保持旧库回调形状：调用方拿到的仍是「有 target.value 的事件对象」
-          onChange?.({ target: { value: next } } as unknown as React.ChangeEvent<HTMLInputElement>);
+          // 保持旧库回调形状：同时提供 target 与 currentTarget，防止访问 e.currentTarget.value 报错
+          const target = { value: next, name: rest.name || "", id: rest.id || "" };
+          onChange?.({
+            target,
+            currentTarget: target,
+            preventDefault: () => {},
+            stopPropagation: () => {},
+          } as unknown as React.ChangeEvent<HTMLInputElement>);
         }}
         {...(rest as ComponentProps<typeof GlassInput>)}
       />
@@ -141,6 +151,7 @@ export interface InputNumberProps {
   disabled?: boolean;
   /** 输入框内的单位后缀（如「分」「天」）。只显示裸数字时用户看不出单位。 */
   suffix?: ReactNode;
+  style?: CSSProperties;
   "aria-label"?: string;
 }
 
@@ -191,7 +202,6 @@ export interface SelectProps {
   placeholder?: string;
   size?: LegacySize;
   disabled?: boolean;
-  searchable?: boolean;
   "aria-label"?: string;
   /** 透传到 <select>：调用方用它覆盖 CSS 里的 width:100%（年月日一行时必需） */
   style?: CSSProperties;
@@ -204,7 +214,6 @@ export function Select({
   onChange,
   placeholder,
   size = "md",
-  searchable: _searchable,
   ...props
 }: SelectProps) {
   return (
@@ -215,7 +224,7 @@ export function Select({
       defaultValue={defaultValue}
       onChange={(event) => onChange?.(event.target.value)}
     >
-      {placeholder && <option value="">{placeholder}</option>}
+      {placeholder && <option value="" disabled hidden>{placeholder}</option>}
       {options.map((option) => (
         <option key={option.value} value={option.value} disabled={option.disabled}>
           {typeof option.label === "string" || typeof option.label === "number" ? option.label : option.value}
@@ -246,7 +255,7 @@ export interface AppCardProps extends Omit<MaterialViewProps, "thickness"> {
 }
 
 export function AppCard({
-  padding = 16,
+  padding,
   thickness: _thickness = "thin",
   radius = 28,
   className,
@@ -260,7 +269,7 @@ export function AppCard({
       {...props}
       radius={radius}
       className={joinClass("app-glass-card", className)}
-      style={{ padding, ...style }}
+      style={padding !== undefined ? { padding, ...style } : style}
     >
       {children}
     </GlassCard>
@@ -301,7 +310,12 @@ export function Tag({ color = "default", size = "md", icon, closable, onClose, c
       {icon}
       {children}
       {closable && (
-        <button type="button" className="compat-tag-close" onClick={onClose} aria-label="移除">
+        <button
+          type="button"
+          className="compat-tag-close"
+          onClick={onClose}
+          aria-label={typeof children === "string" || typeof children === "number" ? `移除 ${children}` : "移除"}
+        >
           <CloseGlyph />
         </button>
       )}
@@ -329,55 +343,6 @@ export function Empty({ image, title, description, children, className }: EmptyP
 }
 
 // ---------------------------------------------------------------------------
-// 导航（上游无等价物：SideNav）
-// ---------------------------------------------------------------------------
-
-export type SideNavItem =
-  | { key: string; label: ReactNode; icon?: ReactNode; href?: string; disabled?: boolean }
-  | { type: "group"; label: ReactNode };
-
-export interface SideNavProps {
-  items: SideNavItem[];
-  value?: string;
-  defaultValue?: string;
-  onChange?: (key: string) => void;
-  "aria-label"?: string;
-}
-
-export function SideNav({ items, value, defaultValue, onChange, "aria-label": ariaLabel }: SideNavProps) {
-  const [inner, setInner] = useState(defaultValue);
-  const selected = value ?? inner;
-  return (
-    <nav className="compat-sidenav" aria-label={ariaLabel}>
-      {items.map((item, index) => {
-        if ("type" in item) {
-          return (
-            <div key={`group-${index}`} className="compat-sidenav-group">
-              {item.label}
-            </div>
-          );
-        }
-        return (
-          <button
-            key={item.key}
-            type="button"
-            className={joinClass("compat-sidenav-item", selected === item.key && "is-active")}
-            disabled={item.disabled}
-            onClick={() => {
-              setInner(item.key);
-              onChange?.(item.key);
-            }}
-          >
-            {item.icon && <span className="compat-sidenav-icon">{item.icon}</span>}
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // 数据展示（上游无等价物：Table）
 // ---------------------------------------------------------------------------
 
@@ -390,6 +355,7 @@ export interface TableColumn<T> {
   sorter?: (a: T, b: T) => number;
   align?: "left" | "center" | "right";
   width?: number | string;
+  className?: string;
 }
 
 export interface TableProps<T> {
@@ -429,10 +395,15 @@ export function Table<T>({ columns, data, rowKey, size = "md", emptyText, "aria-
   return (
     <div ref={scrollRef} className={joinClass("compat-table-scroll", overflowing && "is-overflowing")}>
       <table className={joinClass("compat-table", `compat-${size}`)} aria-label={ariaLabel}>
+        <colgroup>
+          {columns.map((column) => (
+            <col key={column.key} style={column.width !== undefined ? { width: column.width } : undefined} />
+          ))}
+        </colgroup>
         <thead>
           <tr>
             {columns.map((column) => (
-              <th key={column.key} style={{ textAlign: column.align, width: column.width }}>
+              <th key={column.key} className={column.className} style={{ textAlign: column.align, width: column.width }}>
                 {column.title}
               </th>
             ))}
@@ -442,7 +413,7 @@ export function Table<T>({ columns, data, rowKey, size = "md", emptyText, "aria-
           {data.map((row, index) => (
             <tr key={keyOf(row)}>
               {columns.map((column) => (
-                <td key={column.key} style={{ textAlign: column.align, width: column.width }}>
+                <td key={column.key} className={column.className} style={{ textAlign: column.align, width: column.width }}>
                   {column.render
                     ? column.render(row, index)
                     : column.dataIndex
@@ -732,6 +703,8 @@ export function ProgressiveBlur({ direction = "to-bottom", size = 28, maxBlur = 
 export interface LiquidGlassConfigProps {
   forceFallback?: boolean;
   forceReducedTransparency?: boolean;
+  /** 外观预设：opaque 时切换为 Astryx 实心设计系统，不再渲染液态玻璃控件。 */
+  preset?: AppearancePreset;
   /** 项目 useTheme() 已解析出的实际主题，必须与 <html data-theme> 保持一致。 */
   appearance?: "light" | "dark";
   /** 项目级 CSS token（accent / ambient），不是 GlassProvider 的 theme。 */
@@ -749,23 +722,42 @@ export function createTheme(tokens: { accent?: string; ambient?: string }): CSSP
 export function LiquidGlassConfig({
   forceFallback,
   forceReducedTransparency,
+  preset = "normal",
   appearance = "dark",
   theme,
   children,
 }: LiquidGlassConfigProps) {
+  const isOpaque = preset === "opaque";
+  // Astryx <Theme> 卸载时可能清理 <html> 上的 data-theme，切换预设后强制回写避免丢深色态。
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", appearance);
+  }, [isOpaque, appearance]);
+
+  const inner = (
+    <div className="compat-provider" data-lg-theme={appearance} style={theme}>
+      {children}
+      {/* imperative Modal.confirm 的渲染宿主：必须位于 GlassProvider / AstryxTheme 内，
+          否则 footer 按钮拿不到当前预设与主题。Modal 自身用 portal 挂到 body，
+          放进这个 display:contents 容器不影响页面布局。 */}
+      <ModalConfirmHost />
+    </div>
+  );
+
   return (
-    <GlassProvider
-      transparency={forceFallback || forceReducedTransparency ? "reduced" : "system"}
-      theme={appearance}
-    >
-      <div className="compat-provider" data-lg-theme={appearance} style={theme}>
-        {children}
-        {/* imperative Modal.confirm 的渲染宿主：必须位于 GlassProvider 内，
-            否则 footer 的 GlassButton 拿不到当前主题。Modal 自身用 portal
-            挂到 body，放进这个 display:contents 容器不影响页面布局。 */}
-        <ModalConfirmHost />
-      </div>
-    </GlassProvider>
+    <OpaquePresetContext.Provider value={isOpaque}>
+      <GlassProvider
+        transparency={isOpaque || forceFallback || forceReducedTransparency ? "reduced" : "system"}
+        theme={appearance}
+      >
+        {isOpaque ? (
+          <AstryxTheme theme={OPAQUE_ASTRYX_THEME} mode={appearance}>
+            {inner}
+          </AstryxTheme>
+        ) : (
+          inner
+        )}
+      </GlassProvider>
+    </OpaquePresetContext.Provider>
   );
 }
 
@@ -803,6 +795,7 @@ export interface ToasterProps {
 
 export function Toaster({ position = "bottom-right", max = 3 }: ToasterProps) {
   const [items, setItems] = useState<ToastEntry[]>([]);
+  const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const listener: ToastListener = (entry, dismissId) => {
       if (dismissId) {
@@ -821,9 +814,30 @@ export function Toaster({ position = "bottom-right", max = 3 }: ToasterProps) {
       toastListeners.delete(listener);
     };
   }, [max]);
+  // 原生 <dialog>.showModal() 会进入 Top Layer，普通 fixed + z-index:10000 仍会被遮罩盖住；
+  // 用 popover="manual" 将 Toaster 提升到 Top Layer 最顶层，确保弹窗内操作的提示始终可见。
+  useEffect(() => {
+    const el = hostRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!el || typeof el.showPopover !== "function") return;
+    if (items.length > 0) {
+      try {
+        if (el.matches(":popover-open")) el.hidePopover?.();
+        el.showPopover();
+      } catch {}
+    } else {
+      try {
+        if (el.matches(":popover-open")) el.hidePopover?.();
+      } catch {}
+    }
+  }, [items]);
   if (items.length === 0) return null;
   return createPortal(
-    <div className={joinClass("compat-toaster", `compat-toaster-${position}`)} aria-live="polite">
+    <div
+      ref={hostRef}
+      popover="manual"
+      className={joinClass("compat-toaster", `compat-toaster-${position}`)}
+      aria-live="polite"
+    >
       {items.map((item) => (
         <div key={item.id} className={joinClass("compat-toast", `compat-toast-${item.kind}`)}>
           <span>{item.content}</span>

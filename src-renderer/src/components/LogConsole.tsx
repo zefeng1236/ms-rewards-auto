@@ -5,6 +5,8 @@ import { useAppState } from "../hooks/useAppState";
 
 const MIN_H = 120;
 const MAX_H = 620;
+const maxAllowedHeight = () =>
+  typeof window === "undefined" ? MAX_H : Math.min(MAX_H, Math.max(MIN_H, Math.floor(window.innerHeight * 0.72)));
 
 /** 从日志行里取级别，用于着色：[2026-08-31 09:12:03] [INFO] xxx */
 function levelClass(line: string): string {
@@ -42,10 +44,15 @@ export function LogConsole() {
     bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
   }, [filtered, autoScroll, logOpen]);
 
-  // 面板悬浮在底部，拖拽条要靠 --log-h 贴在面板上缘
+  // 面板悬浮在底部，拖拽条要靠 --log-h 贴在面板上缘；窗口缩小时自动钳制防止撑死视口
   useEffect(() => {
     document.documentElement.style.setProperty("--log-h", `${height}px`);
   }, [height]);
+  useEffect(() => {
+    const onResize = () => setHeight((h) => Math.min(maxAllowedHeight(), Math.max(MIN_H, h)));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   if (!logOpen) return null;
 
@@ -54,7 +61,7 @@ export function LogConsole() {
     const startY = e.clientY;
     const startH = height;
     const onMove = (ev: MouseEvent) => {
-      setHeight(Math.min(MAX_H, Math.max(MIN_H, startH + (startY - ev.clientY))));
+      setHeight(Math.min(maxAllowedHeight(), Math.max(MIN_H, startH + (startY - ev.clientY))));
     };
     const onUp = () => {
       document.removeEventListener("mousemove", onMove);

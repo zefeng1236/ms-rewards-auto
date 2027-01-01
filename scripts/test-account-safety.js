@@ -109,6 +109,15 @@ async function main() {
     assert.equal(forced.allowed.length, 1);
   });
 
+  await test("④-d 空 accountId 时 fail-closed 拒绝写操作（不归并到 default 公共账本）", async () => {
+    const d = tmpDir();
+    for (const badId of ["", "   ", undefined, null]) {
+      const plan = safety.planWrites([item("A")], dash(), { accountId: badId, ledgerDir: d, nowMs: T0 });
+      assert.equal(plan.allowed.length, 0);
+      assert.match(plan.reason, /账号标识/);
+    }
+  });
+
   await test("冷却按账号隔离：A 账号写过不影响 B 账号同一活动", async () => {
     const d = tmpDir();
     const la = safety.readLedger("A", { ledgerDir: d, nowMs: T0 });

@@ -14,13 +14,16 @@
  */
 "use strict";
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const Module = require("node:module");
+const os = require("node:os");
 const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 
 function loadTasks(sink = { logs: [], pushes: [] }, deps = {}) {
   const orig = Module._load;
   const noop = () => {};
+  const storageDir = deps.storageDir || ROOT;
   const stubs = {
     "./logger": {
       info: (m) => sink.logs.push(String(m)),
@@ -38,8 +41,8 @@ function loadTasks(sink = { logs: [], pushes: [] }, deps = {}) {
     "./browser": deps.browser || {},
     "./query-sources": { createCache: () => ({}) },
     "./storage-path": {
-      resolve: (f) => path.join(ROOT, String(f)),
-      ensure: () => ROOT, root: () => ROOT, storageRoot: ROOT,
+      resolve: (f) => path.join(storageDir, String(f)),
+      ensure: () => storageDir, root: () => storageDir, storageRoot: storageDir,
     },
   };
   Module._load = function (request) {
@@ -47,6 +50,8 @@ function loadTasks(sink = { logs: [], pushes: [] }, deps = {}) {
     return orig.apply(this, arguments);
   };
   try {
+    const safetyPath = require.resolve(path.join(ROOT, "src", "account-safety.js"));
+    delete require.cache[safetyPath];
     const p = require.resolve(path.join(ROOT, "src", "tasks.js"));
     delete require.cache[p];
     return require(p);
@@ -380,6 +385,7 @@ async function main() {
       routerStateTree: () => "tree",
     };
     const tasksMod = loadTasks(sink, {
+      storageDir: cfg.storageDir,
       browser: {
         openContext: async () => {
           counters.openContexts++;
@@ -401,9 +407,14 @@ async function main() {
   }
 
   async function runScenario(cfg) {
-    const h = makeHarness(cfg);
-    const res = await h.tasksMod.taskClaimNow(h.ctx);
-    return { ...h, res };
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "msr-claim-verify-"));
+    try {
+      const h = makeHarness({ ...cfg, storageDir: tmpDir });
+      const res = await h.tasksMod.taskClaimNow(h.ctx);
+      return { ...h, res };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 
   // A. 默认关 + 服务器余额 +713 → 由服务器定案，UI 点击仍走一遍

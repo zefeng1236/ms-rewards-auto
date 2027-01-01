@@ -59,25 +59,40 @@ async function main() {
   assert.strictEqual(aria2.parseProgressLine("FILE: /tmp/x.exe"), null);
 
   // 大小写重复代理键必须收敛成一个，且不能注入任何硬编码代理地址
-  const envKeys = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"];
+  const envKeys = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
   const saved = {};
+  for (const k of Object.keys(process.env)) {
+    if (/proxy/i.test(k) && !envKeys.includes(k)) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+  }
   for (const k of envKeys) {
     saved[k] = process.env[k];
-    process.env[k] = k.toLowerCase() === "http_proxy" ? "http://example.invalid:1" : "http://example.invalid:2";
+    delete process.env[k];
   }
+  process.env.http_proxy = "http://example.invalid:1";
+  process.env.https_proxy = "http://example.invalid:3";
   try {
-    const cleaned = aria2.cleanEnv();
+    const cleaned = aria2.cleanEnv({
+      ...process.env,
+      HTTP_PROXY: "http://example.invalid:2",
+      http_proxy: "http://example.invalid:1",
+      HTTPS_PROXY: "http://example.invalid:4",
+      https_proxy: "http://example.invalid:3",
+    });
     for (const lower of ["http_proxy", "https_proxy"]) {
       const keys = Object.keys(cleaned).filter((k) => k.toLowerCase() === lower);
       assert.strictEqual(keys.length, 1, `${lower} 仍有重复大小写键`);
       assert.strictEqual(keys[0], lower.toUpperCase(), `${lower} 应统一成大写键`);
     }
-    // 只检查代理键本身：WorkBuddy 会注入体积很大的 CODEBUDDY_MCP_CONFIG /
-    // Bearer token 等环境变量，其 base64 里偶然出现 "7897" 会让「扫全环境」的写法假红。
+    // 只检查代理键本身，且先隔离宿主 ALL_PROXY 等环境，避免宿主 7897 代理假红
     const proxyEntries = Object.entries(cleaned).filter(([k]) => /proxy/i.test(k));
     assert.ok(!JSON.stringify(proxyEntries).includes("7897"), "不得硬编码本机代理端口");
+    // 反例：模块源码本身也不得出现 7897 硬编码
+    assert.ok(!read("src/aria2-downloader.js").includes("7897"), "aria2-downloader.js 源码不得硬编码 7897");
   } finally {
-    for (const k of envKeys) {
+    for (const k of Object.keys(saved)) {
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
     }

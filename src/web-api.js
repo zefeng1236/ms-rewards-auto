@@ -185,6 +185,7 @@ async function bgSrc(opts = {}, emitFn, clientIp = "") {
  */
 function createApi({ emit }) {
   let fingerprintInstallController = null;
+  let webManualBusy = false;
   const pushAccounts = () => core.pushAccounts();
   const pushChromiumStatus = () => core.pushChromiumStatus();
 
@@ -228,6 +229,9 @@ function createApi({ emit }) {
       }
     },
     removeAccount(id) {
+      if (core.isRunning() || webManualBusy) return false;
+      const acc = accounts.get(id);
+      if (!acc) return false;
       logger.clearAccountHistory(id);
       accounts.remove(id);
       pushAccounts();
@@ -279,8 +283,9 @@ function createApi({ emit }) {
     },
     setUseGlobal(id, v) {
       const acc = accounts.get(id);
+      if (!acc) throw new Error("账户不存在");
       const r = accounts.context(id).config.setUseGlobal(v);
-      logger.info(`账户「${acc ? acc.name : id}」已切换为${v ? "遵循全局设置" : "独立设置"}`);
+      logger.info(`账户「${acc.name}」已切换为${v ? "遵循全局设置" : "独立设置"}`);
       pushAccounts();
       return r;
     },
@@ -513,23 +518,33 @@ function createApi({ emit }) {
         return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
       }
     },
-    claimNow(id) {
+    async claimNow(id) {
       const vg = core.vaultGuard();
       if (vg) return { ok: false, gained: 0, message: vg.error || "保险库未解锁", error: vg.error };
-      if (core.isRunning()) return { ok: false, gained: 0, message: "已有任务正在运行，请稍候", error: "已有任务正在运行" };
+      if (core.isRunning() || webManualBusy) return { ok: false, gained: 0, message: "已有任务或手动操作正在运行，请稍候", error: "已有任务或手动操作正在运行" };
       if (!accounts.get(id)) return { ok: false, gained: 0, message: "账户不存在", error: "账户不存在" };
-      return tasks.taskClaimNow(accounts.context(id));
+      webManualBusy = true;
+      try {
+        return await tasks.taskClaimNow(accounts.context(id));
+      } finally {
+        webManualBusy = false;
+      }
     },
 
     /** 手动执行一次桌面应用专属任务（仅限手动模式，每账号每天 1 次）；Web/Docker 无外部应用，会返回未安装 */
-    desktopRunManual(id) {
+    async desktopRunManual(id) {
       const vg = core.vaultGuard();
       if (vg) return { ok: false, ran: false, message: vg.error || "保险库未解锁", error: vg.error };
-      if (core.isRunning()) return { ok: false, ran: false, message: "已有任务正在运行，请稍候", error: "已有任务正在运行" };
+      if (core.isRunning() || webManualBusy) return { ok: false, ran: false, message: "已有任务或手动操作正在运行，请稍候", error: "已有任务或手动操作正在运行" };
       const acc = accounts.get(id);
       if (!acc) return { ok: false, ran: false, message: "账户不存在", error: "账户不存在" };
-      // Web/Docker 版同样不经 runAccountGuarded，独立入口要自己绑定账号日志上下文
-      return logger.withContext(id, acc.name, () => require("./runner").runDesktopManual(accounts.context(id)));
+      webManualBusy = true;
+      try {
+        // Web/Docker 版同样不经 runAccountGuarded，独立入口要自己绑定账号日志上下文
+        return await logger.withContext(id, acc.name, () => require("./runner").runDesktopManual(accounts.context(id)));
+      } finally {
+        webManualBusy = false;
+      }
     },
 
     /* ------------------------ 日历 / 签到勋章 ------------------------ */
@@ -650,13 +665,15 @@ function createApi({ emit }) {
     // 收上报走 server.js 上的 /api/cluster/report（复用主服务端口）。
     async clusterState() {
       try {
+        const clusterCfg = (globalConfig.get() || {}).cluster || {};
+        const listenPort = Number(process.env.MS_REWARDS_PORT || process.env.PORT) || 25560;
         return {
           ok: true,
           state: clusterService.getState(),
-          // Docker 版恒为「跑在主服务端口上」，listenPort 字段对它没意义
-          http: { running: true, port: Number(process.env.PORT) || 25560, via: "server" },
+          // Docker 版没有独立端口，收上报挂载在主服务端口上；仅 role=hub 时视为启用接收
+          http: { running: clusterCfg.role === "hub", port: listenPort, via: "server" },
           identity: clusterHub.getIdentity(),
-          config: (globalConfig.get() || {}).cluster || {},
+          config: clusterCfg,
         };
       } catch (err) {
         return { ok: false, error: String((err && err.message) || err) };

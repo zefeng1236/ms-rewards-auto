@@ -353,10 +353,26 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
             }
             continue;
           }
-          // 与 Node.js 路径一致：先写 .part，校验通过后才原子替换成正式文件名
+          // 与 Node.js 路径一致：先写 .part，校验通过后通过备份交换原子替换正式文件，
+          // 避免先删旧包再 rename 失败时丢失本地已有安装包。
+          const backupFile = destFile + ".bak";
+          const hadDest = fs.existsSync(destFile);
           try {
-            fs.rmSync(destFile, { force: true });
-            fs.renameSync(partFile, destFile);
+            if (hadDest) {
+              try { fs.rmSync(backupFile, { force: true }); } catch {}
+              fs.renameSync(destFile, backupFile);
+            }
+            try {
+              fs.renameSync(partFile, destFile);
+            } catch (renameErr) {
+              if (hadDest && fs.existsSync(backupFile)) {
+                try { fs.renameSync(backupFile, destFile); } catch {}
+              }
+              throw renameErr;
+            }
+            if (hadDest) {
+              try { fs.rmSync(backupFile, { force: true }); } catch {}
+            }
           } catch (e) {
             return { ok: false, error: `下载完成但无法落盘：${e.message}` };
           }

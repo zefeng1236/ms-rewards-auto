@@ -272,7 +272,7 @@ async function syncAccount(id) {
         const info = await rewards.getRewardsInfo(ctx);
         if (info && info.ok) {
           const st = ctx.state.get();
-          if (info.balance > 0) st.lastBalance = info.balance;
+          if (Number.isFinite(info.balance) && info.balance >= 0) st.lastBalance = info.balance;
           if (Number.isFinite(info.todayTotal)) {
             st.todayPointsServer = info.todayTotal;
             st.todayPoints = info.todayTotal;
@@ -282,7 +282,7 @@ async function syncAccount(id) {
           st.lastRunDate = ctx.state.getDateNum();
           ctx.state.save();
           logger.success(
-            `积分已刷新：总积分 ${info.balance}，今日已得 ${info.todayTotal}，PC搜索 ${info.pc.progress}/${info.pc.max}`
+            `积分已刷新：总积分 ${info.balance}，今日已得 ${info.todayTotal}，PC搜索 ${info.pc ? info.pc.progress : "-"}/${info.pc ? info.pc.max : "-"}`
           );
         } else {
           logger.warn("积分信息获取失败，卡片数据未更新");

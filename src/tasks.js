@@ -11,6 +11,7 @@ const { resolveTaskCount, normalizeLimits } = require("./task-limit");
 const querySources = require("./query-sources");
 const humanize = require("./humanize");
 const dailyQuota = require("./daily-quota");
+const accountSafety = require("./account-safety");
 
 // 使用可被「停止任务」中断的 sleep（中止时立即抛出 AbortError）
 const sleep = cancel.sleep;
@@ -1050,6 +1051,27 @@ async function claimOnceViaServerAction(ctx, opts, page, before) {
     );
     return claimOnce(ctx, { ...opts, noExperimental: true });
   }
+  const offerId = "experimental:reportClaimAllPoints";
+  const nowMs = Date.now();
+  const ledger = accountSafety.readLedger(ctx.id);
+  if (!ledger.ok) {
+    logger.warn(`🎁 活动写入账本不可用（${ledger.reason || "损坏"}），实验通道跳过并回退页面点击`);
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
+  if (ledger.lastWriteAt > 0 && nowMs - ledger.lastWriteAt < accountSafety.ACCOUNT_COOLDOWN_MS) {
+    logger.warn("🎁 账号级写入冷却中（不足 10 分钟），实验通道跳过并回退页面点击");
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
+  if (accountSafety.isCoolingDown(ledger, offerId, nowMs)) {
+    logger.warn("🎁 reportClaimAllPoints 冷却期内，跳过实验通道并回退页面点击");
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
+  try {
+    accountSafety.markWrite(ledger, offerId, nowMs);
+  } catch (e) {
+    logger.warn(`🎁 写入账本失败（${String((e && e.message) || e).slice(0, 80)}），跳过实验通道并回退页面点击`);
+    return claimOnce(ctx, { ...opts, noExperimental: true });
+  }
   const r = await rewardsNext.reportServerAction(ctx, {
     actionId,
     args: [],
@@ -1057,6 +1079,7 @@ async function claimOnceViaServerAction(ctx, opts, page, before) {
     tree: rewardsNext.routerStateTree("earn"),
     dryRun: false,
   });
+  accountSafety.auditWrite(ctx.id, { kind: "claimAll", offerId }, r);
   logger.log(
     "🎁",
     `实验通道已上报 reportClaimAllPoints｜HTTP ${r.status}｜ack=${r.acknowledged}｜字节=${r.bodyBytes}`
@@ -1431,21 +1454,28 @@ async function taskClaimNow(ctx) {
       result = { ok: false, gained: 0, message: `领取未成功：${reason}`, error: reason };
     }
   } catch (e) {
-    const msg = String((e && e.message) || e).slice(0, 160);
-    logger.warn(`🎁 手动领取异常：${msg}`);
-    result = { ok: false, gained: 0, message: `领取失败：${msg}`, error: msg };
+    if (e && e.isAbort) {
+      logger.warn("🎁 手动领取已被用户停止");
+      result = { ok: false, aborted: true, gained: 0, message: "已手动停止", error: "已手动停止" };
+    } else {
+      const msg = String((e && e.message) || e).slice(0, 160);
+      logger.warn(`🎁 手动领取异常：${msg}`);
+      result = { ok: false, gained: 0, message: `领取失败：${msg}`, error: msg };
+    }
   }
 
   // 无论成功 / 无可领 / 失败都推一条：用户是主动点的，需要看到结果。
   // 版式仍交给 notify.sendText → withAccountHeader 统一拼装（本项目唯一拼装点）。
   // 推送失败只记日志，绝不能把已经领到积分的结果改成失败。
-  try {
-    const body = result.ok
-      ? result.message
-      : `领取未成功：${result.error || result.message}`;
-    await notify.sendText(ctx, "🎁 立即领取结果", body);
-  } catch (e) {
-    logger.warn(`立即领取结果推送失败（不影响领取）：${String((e && e.message) || e).slice(0, 120)}`);
+  if (!result.aborted) {
+    try {
+      const body = result.ok
+        ? result.message
+        : `领取未成功：${result.error || result.message}`;
+      await notify.sendText(ctx, "🎁 立即领取结果", body);
+    } catch (e) {
+      logger.warn(`立即领取结果推送失败（不影响领取）：${String((e && e.message) || e).slice(0, 120)}`);
+    }
   }
   logger.clearContext();
   return result;

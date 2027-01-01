@@ -6,8 +6,14 @@ import {
   GlassSelect,
   GlassSwitch,
 } from "./glassKit";
+import { DropdownMenu as AstryxDropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { AstryxTimeInput } from "./astryxKit";
 import { Input, InputNumber, SelectOption } from "./liquidGlassCompat";
+import { extractTextLabel, useOpaquePreset } from "./presetContext";
+
+function joinChoiceClass(...values: Array<string | false | undefined>): string {
+  return values.filter(Boolean).join(" ");
+}
 
 /** 下拉选单分流阈值（用户 2026-12-18 定）：长列表 → GlassSelect，短列表 → GlassDropdownMenu */
 export const GLASS_SELECT_MIN_OPTIONS = 5;
@@ -44,7 +50,39 @@ export function GlassChoiceMenu({
   hideLabel?: boolean;
   placeholder?: string;
 }) {
+  const isOpaque = useOpaquePreset();
   const current = options.find((o) => o.value === value);
+  if (isOpaque) {
+    return (
+      <div className={compact ? "glass-choice-inline" : "glass-choice-field"}>
+        {!hideLabel && <span className="field-label">{label}</span>}
+        <AstryxDropdownMenu
+          button={{
+            label: current ? extractTextLabel(current.label, current.value) : placeholder,
+            variant: "secondary",
+            size: "sm",
+            isDisabled: disabled,
+            "aria-label": label,
+            className: joinChoiceClass("astryx-opaque-choice-trigger", compact && "is-compact"),
+          }}
+          placement="below"
+          alignment="start"
+          items={options.map((opt) => ({
+            id: opt.value,
+            label: opt.label,
+            isDisabled: opt.disabled,
+            endContent:
+              opt.value === value ? (
+                <span className="glass-choice-check" aria-hidden="true">
+                  ✓
+                </span>
+              ) : undefined,
+            onClick: () => onChange(opt.value),
+          }))}
+        />
+      </div>
+    );
+  }
   return (
     <div className={compact ? "glass-choice-inline" : "glass-choice-field"}>
       {!hideLabel && <span className="field-label">{label}</span>}

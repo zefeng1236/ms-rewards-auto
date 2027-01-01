@@ -110,9 +110,11 @@ function checkRisk(dash, opts = {}) {
  *            ledger:object|null, risk:object}}
  */
 function planWrites(pending, dash, opts = {}) {
-  const accountId = opts.accountId || "default";
+  const rawId = opts && opts.accountId;
+  const accountId = rawId == null ? "" : String(rawId).trim();
   const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
   const risk = checkRisk(dash, opts);
+  if (!accountId) return { allowed: [], skipped: [], reason: "缺少合法账号标识，拒绝写操作", ledger: null, risk };
   if (!risk.allow) return { allowed: [], skipped: [], reason: risk.reason, ledger: null, risk };
 
   const ledger = readLedger(accountId, opts);
@@ -173,10 +175,10 @@ function auditWrite(accountId, item, result) {
 }
 
 module.exports = {
-  DEFAULT_MAX_WRITES,
-  HARD_MAX_WRITES,
   COOLDOWN_MS,
   ACCOUNT_COOLDOWN_MS,
+  DEFAULT_MAX_WRITES,
+  HARD_MAX_WRITES,
   TOGGLE_KINDS,
   accountKey,
   ledgerPath,

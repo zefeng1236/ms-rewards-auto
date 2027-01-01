@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GlassActionButton, GlassButton, GlassInput, GlassSwitch } from "../components/glassKit";
 import { AstryxCheckbox, AstryxSpinner } from "../components/astryxKit";
 import { AppCard, Empty, Table, Tag, toast, type TableColumn } from "../components/liquidGlassCompat";
@@ -90,16 +90,19 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
    * 每 30 秒回读一次：在线状态和最后上报时间是会变的，不刷新就成了摆设。
    */
   const [cluster, setCluster] = useState<ClusterRuntimeState | null>(null);
+  const clusterSeqRef = useRef(0);
   useEffect(() => {
     let alive = true;
     const load = async () => {
+      const seq = ++clusterSeqRef.current;
       try {
         const r = await api.clusterState?.();
-        if (!alive) return;
+        if (!alive || seq !== clusterSeqRef.current) return;
         const role = r?.state?.role;
         setCluster(r?.ok && role && role !== "off" ? r.state || null : null);
       } catch {
-        if (alive) setCluster(null);
+        if (!alive || seq !== clusterSeqRef.current) return;
+        setCluster(null);
       }
     };
     void load();
@@ -143,8 +146,14 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
   // 就把 pending 动效压成 40% 透明度。
   const [selfRunningId, setSelfRunningId] = useState<string | null>(null);
   const [selfSelRunning, setSelfSelRunning] = useState(false);
+  const inFlightRunRef = useRef(false);
 
   const onRun = async (id: string) => {
+    if (inFlightRunRef.current || running) {
+      toast.info("已有任务正在运行，请稍候");
+      throw new Error("已有任务正在运行");
+    }
+    inFlightRunRef.current = true;
     setSelfRunningId(id);
     try {
       const r = await api.run(id);
@@ -156,16 +165,22 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
       toast.success("运行完成");
       await refreshAccounts();
     } finally {
+      inFlightRunRef.current = false;
       setSelfRunningId(null);
     }
   };
 
   const onRunSelected = async () => {
+    if (inFlightRunRef.current || running) {
+      toast.info("已有任务正在运行，请稍候");
+      throw new Error("已有任务正在运行");
+    }
     const ids = accounts.filter((a) => selected.has(a.id)).map((a) => a.id);
     if (ids.length === 0) {
       toast.error("请先勾选要运行的账号");
       throw new Error("请先勾选要运行的账号");
     }
+    inFlightRunRef.current = true;
     setSelfSelRunning(true);
     try {
       const r = await api.runSelected(ids);
@@ -182,6 +197,7 @@ export function Dashboard({ onOpenAccount }: { onOpenAccount?: (id: string) => v
       }
       await refreshAccounts();
     } finally {
+      inFlightRunRef.current = false;
       setSelfSelRunning(false);
     }
   };

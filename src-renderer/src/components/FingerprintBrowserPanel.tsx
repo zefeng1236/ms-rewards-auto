@@ -90,11 +90,12 @@ export function FingerprintBrowserPanel() {
   }, []);
 
   useEffect(() => {
-    api.onFingerprintStatus((v) => setSt(v));
+    const offStatus = api.onFingerprintStatus((v) => setSt(v));
     const off = api.onInstallProgress((p) => {
       if (p.stage === "fingerprint" || p.stage === "fingerprint/download") setProgress(p);
     });
     return () => {
+      if (typeof offStatus === "function") offStatus();
       if (off) off();
     };
   }, []);

@@ -4019,11 +4019,11 @@ checkTrue(
     "引导页/设置页都有「允许弱密码」开关，开启前必须过风险确认",
     /允许弱密码（不推荐）/.test(wizardSrc) &&
       /setConfirmWeak\(true\)/.test(wizardSrc) &&
-      /\{confirmWeak && \(/.test(wizardSrc) &&
+      // 引导页与设置页统一使用原生 <dialog> Modal（portal + Top Layer）
+      /open=\{confirmWeak\}/.test(wizardSrc) &&
       /security: \{ allowWeakPassword: v \}/.test(wizardSrc) &&
       /允许弱密码（不推荐）/.test(vaultPanelSrc) &&
       /setConfirmWeak\(true\)/.test(vaultPanelSrc) &&
-      // 设置页必须用 Modal（portal），手写 fixed 遮罩会被内容容器的 transform 推到视口外
       /open=\{confirmWeak\}/.test(vaultPanelSrc) &&
       /security: \{ allowWeakPassword: v \}/.test(vaultPanelSrc),
     "只加开关不给风险提示 → 用户不知道自己在降低安全性"
@@ -10607,7 +10607,7 @@ checkTrue(
     /require\("\.\/net-egress"\)/.test(neBrowser) &&
       /netEgress\.resolveEgress\(netCfg/.test(neBrowser) &&
       /netEgress\.chromiumArgs\(egress\.decision\)/.test(neBrowser) &&
-      /netEgress\.setRuntimeEgress\(egress\)/.test(neBrowser) &&
+      /(netEgress\.pushRuntimeEgress\(egress\)|netEgress\.setRuntimeEgress\(egress\))/.test(neBrowser) &&
       /网络出口探测失败，保持既有代理行为/.test(neBrowser) &&
       /label="代理模式"/.test(neForm) &&
       /NETWORK_PROXY_MODE_OPTIONS/.test(neForm) &&
@@ -10753,7 +10753,7 @@ checkTrue(
       (app.match(/<GlassButtonGroupItem\b/g) || []).length >= 1 &&
       !/<GlassSurface\b/.test(app) &&
       !codeHas(app, /gap:\s*6/) &&
-      /export const GlassButtonGroup = KitGlassButtonGroup;/.test(adapter),
+      /export function GlassButtonGroup\b[\s\S]{0,600}?<AstryxButtonGroup[\s\S]{0,400}?<KitGlassButtonGroup/.test(adapter),
     "官方 layout.md 的 Before-you-finish 两条反模式：gap-1 玻璃按钮融成一体、GlassCard 包布局盒；组内嵌 Button 是 lens within a lens"
   );
   checkTrue(
@@ -10869,9 +10869,9 @@ checkTrue(
   );
   checkTrue(
     "缺件组件试点：Badge / 下拉分流（长 Select 短 DropdownMenu）/ Input / TimeInput 弹出选择",
-    /export const GlassBadge = KitGlassBadge;/.test(kit) &&
-      /export const GlassSelect = KitGlassSelect;/.test(kit) &&
-      /export const GlassInput = KitGlassInput;/.test(kit) &&
+    /export function GlassBadge\b[\s\S]*?<AstryxBadge[\s\S]*?<KitGlassBadge/.test(kit) &&
+      /export function GlassSelect\b[\s\S]*?<AstryxSelector[\s\S]*?<KitGlassSelect/.test(kit) &&
+      /export function GlassInput\b[\s\S]*?<AstryxOpaqueInput[\s\S]*?<KitGlassInput/.test(kit) &&
       /GlassDropdownMenu/.test(kit) &&
       /export function AstryxTimeInput/.test(astryxKit) &&
       /presentation="bottom-sheet"/.test(astryxKit) &&
@@ -11038,7 +11038,7 @@ checkTrue(
     "任务运行按钮（运行选中 / 行内运行）走官方 GlassActionButton，成功后 3 秒恢复",
     // 用户 2026-12-20：「任务运行指 运行选中 和这个小的」——两处都改 Action Button
     /GlassActionButton as KitGlassActionButton/.test(kit) &&
-      /export const GlassActionButton = KitGlassActionButton;/.test(kit) &&
+      /export function GlassActionButton\b[\s\S]{0,300}?<AstryxActionButton[\s\S]{0,200}?<KitGlassActionButton/.test(kit) &&
       (dash.match(/<GlassActionButton\b/g) || []).length >= 2 &&
       (dash.match(/resetAfter=\{3000\}/g) || []).length >= 2 &&
       !/▶\s*运行选中/.test(dash) &&
@@ -11047,6 +11047,94 @@ checkTrue(
       // Action Button 的标签盒宽度被 padding 吃掉 → 「运行选中」被裁成「运行选」
       /button\[data-glass-host\]\s*>\s*span\.box-content\s*\{[^}]*box-sizing:\s*content-box/.test(css),
     "官方 Action Button 的标签盒依赖 box-content + p-4/-m-4 抵消；缺了 content-box 补丁文字会被裁掉；resetAfter 不是 3000 则成功后不会 3 秒恢复"
+  );
+}
+
+/* ============ 2026-12-30 全局审计回归守卫 ============ */
+{
+  const webVite = fs.readFileSync(path.join(ROOT, "src-renderer", "vite.web.config.ts"), "utf8");
+  checkTrue(
+    "Web/Docker Vite 配置与桌面版共享 Tailwind / dedupe / @/ 别名",
+    /@tailwindcss\/vite/.test(webVite) &&
+      /tailwindcss\(\)/.test(webVite) &&
+      /dedupe:\s*\[[^\]]*"react"/.test(webVite) &&
+      /find:\s*\/\^@\\\/\//.test(webVite),
+    "vite.web.config.ts 缺 tailwindcss() 会导致 Docker/Web 构建 exit 0 但 CSS 丢失全部工具类；缺 dedupe 有双 React 黑屏风险"
+  );
+
+  const compatCss = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "liquidGlassCompat.css"), "utf8");
+  const compatTsx = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "liquidGlassCompat.tsx"), "utf8");
+  checkTrue(
+    "表格溢出挂载 .is-overflowing 时立即恢复横向滚动（覆盖 1181–1260px 窄窗）",
+    /\.compat-table-scroll\.is-overflowing\{overflow-x:auto;overflow-y:hidden\}/.test(compatCss),
+    "仅靠 @media (max-width:1180px) 会导致 1200×800 下表格溢出 57px 但右侧操作列仍被 clip 裁切"
+  );
+  checkTrue(
+    "Toaster 使用 popover=\"manual\" 提升至 Top Layer（不被原生 <dialog> 遮挡）",
+    /popover="manual"/.test(compatTsx) &&
+      /showPopover/.test(compatTsx) &&
+      /\.compat-toaster\[popover\]\{/.test(compatCss),
+    "原生 <dialog>.showModal() 在浏览器 Top Layer 中，普通 fixed + z-index:10000 仍会被遮罩盖住"
+  );
+}
+
+/* ============ 不透明预设 Astryx 重构（2026-12-31） ============ */
+{
+  const R = path.join(ROOT, "src-renderer", "src");
+  const read = (rel) => fs.readFileSync(path.join(R, rel), "utf8");
+  const presetCtx = read("components/presetContext.tsx");
+  const astryxTheme = read("components/astryxTheme.ts");
+  const compat = read("components/liquidGlassCompat.tsx");
+  const app = read("App.tsx");
+  const kit = read("components/glassKit.tsx");
+  const astryxKit = read("components/astryxKit.tsx");
+  const fields = read("components/fields.tsx");
+  const commitSlider = read("components/CommitSlider.tsx");
+  const css = read("styles/global.css");
+
+  checkTrue(
+    "不透明预设上下文与 Astryx 主题模块齐备（无 @/ 别名依赖）",
+    /export function useOpaquePreset/.test(presetCtx) &&
+      /export const OpaquePresetContext/.test(presetCtx) &&
+      /export const OPAQUE_ASTRYX_THEME = defineTheme\(/.test(astryxTheme) &&
+      !/from "@\//.test(presetCtx) &&
+      !/from "@\//.test(astryxTheme) &&
+      !/from "@\//.test(astryxKit),
+    "presetContext.tsx / astryxTheme.ts / astryxKit.tsx 需保持相对路径导入，避免离线 Node 测试解析失败"
+  );
+  checkTrue(
+    "LiquidGlassConfig 与 App 全量分支透传 preset，不透明预设关闭玻璃光晕",
+    /preset\?:\s*AppearancePreset/.test(compat) &&
+      /<OpaquePresetContext\.Provider value=\{isOpaque\}>/.test(compat) &&
+      /<AstryxTheme theme=\{OPAQUE_ASTRYX_THEME\} mode=\{appearance\}>/.test(compat) &&
+      (app.match(/preset=\{appearance\?\.preset\}/g) || []).length === 3 &&
+      /useLiquidGlassHalo\(appearance\?\.preset !== "opaque"/.test(app),
+    "向导 / 锁屏 / 主界面 3 条分支均须透传 preset，否则其中某条分支会回落成液态玻璃"
+  );
+  checkTrue(
+    "glassKit 全部 11 个控件在 opaque 预设下分流至 Astryx 实心组件",
+    [
+      "AstryxButton",
+      "AstryxActionButton",
+      "AstryxButtonGroup",
+      "AstryxSwitch",
+      "AstryxSlider",
+      "AstryxSegmentedControl",
+      "AstryxSelector",
+      "AstryxOpaqueInput",
+      "AstryxBadge",
+      "AstryxCard",
+    ].every((n) => new RegExp(`<${n}\\b`).test(kit)) &&
+      /useOpaquePreset\(\)/.test(kit) &&
+      /if \(isOpaque\)/.test(astryxKit) &&
+      /<AstryxDropdownMenu\b/.test(fields) &&
+      /onValueCommit=\{isOpaque \? onCommit : undefined\}/.test(commitSlider),
+    "任一控件漏掉 opaque 分流都会在「不透明」预设下残留液态玻璃按钮或 WebGL canvas"
+  );
+  checkTrue(
+    "global.css 在 opaque 预设下把动态 --accent 桥接至 Astryx --color-accent",
+    /html\[data-preset="opaque"\]\s*\{[\s\S]{0,400}?--color-accent:\s*var\(--accent/.test(css),
+    "不桥接 --color-accent 时，用户在个性化页切换主题色后 Astryx 控件仍停留在固定蓝色"
   );
 }
 

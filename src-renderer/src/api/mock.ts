@@ -347,8 +347,6 @@ const mockLogs = [
   "[2026-08-31 09:14:44] [OK] 示例账户 B：今日任务全部完成",
 ];
 
-const noop = () => undefined;
-
 // 浏览器预览用的假运行态与订阅者（模拟串行执行，方便直接看转圈/排队徽标）
 let mockRunStatus: AccountRunStatusMap = {};
 const statusCbs = new Set<(v: { id: string; status: AccountRunStatusValue; reason?: string }) => void>();
@@ -953,13 +951,13 @@ export function createMockApi(): ElectronApi {
     onUpdatePrompt: () => () => {},
     onUpdateDownloadProgress: () => () => {},
 
-    onRunning: noop,
-    onLog: noop,
-    onAccounts: noop,
-    onAppearance: noop,
+    onRunning: () => () => {},
+    onLog: () => () => {},
+    onAccounts: () => () => {},
+    onAppearance: () => () => {},
     onBgProgress: () => () => {},
-    onChromiumStatus: noop,
-    onFingerprintStatus: noop,
+    onChromiumStatus: () => () => {},
+    onFingerprintStatus: () => () => {},
     // 预览模式：安装一次后状态翻成「就绪」，方便看放行后的界面
     onInstallProgress: (cb) => {
       fpProgressCbs.add(cb);

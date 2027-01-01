@@ -913,6 +913,8 @@ async function runOnce(ctxRaw, opts = {}) {
  * @returns {Promise<Array>} 每个账号一个结果对象（{account, ok, reason, ...}）
  */
 async function runBatch(ids, opts = {}) {
+  // 重置全局中止标志：避免绕过 app-core 直接调用 runBatch/runAll 时沿用上一轮残留的 Abort 状态
+  cancel.reset();
   const minGap = Number.isFinite(opts.minGap) ? opts.minGap : 20;
   const maxGap = Number.isFinite(opts.maxGap) ? opts.maxGap : 60;
   const emit = typeof opts.onPhase === "function" ? opts.onPhase : () => {};
@@ -984,7 +986,7 @@ async function runBatch(ids, opts = {}) {
       logger.warn("已手动停止全部任务，剩余账户不再执行。");
       for (const rest of queue.slice(i + 1)) {
         results.push({ account: { id: rest.id, name: rest.name }, ok: false, reason: "已取消" });
-        emit(rest.id, rest.name, "end", { ok: false, reason: "已取消" });
+        emit(rest.id, rest.name, "end", { ok: false, reason: "已取消", aborted: true, abortAll: true, skipped: true });
       }
       break;
     }
@@ -1004,7 +1006,7 @@ async function runBatch(ids, opts = {}) {
         logger.warn("等待期间收到停止指令，剩余账户不再执行。");
         for (const rest of queue.slice(i + 1)) {
           results.push({ account: { id: rest.id, name: rest.name }, ok: false, reason: "已取消" });
-          emit(rest.id, rest.name, "end", { ok: false, reason: "已取消" });
+          emit(rest.id, rest.name, "end", { ok: false, reason: "已取消", aborted: true, abortAll: true, skipped: true });
         }
         break;
       }
@@ -1060,8 +1062,12 @@ function normalizeSchedule(cfg) {
   // 随机启动延迟（秒）：老配置没有这两个字段时回落 20–300（20 秒 ~ 5 分钟）
   let delayMin = Number(raw.randomDelayMin);
   if (!Number.isFinite(delayMin) || delayMin < 0) delayMin = 20;
+  delayMin = Math.min(delayMin, 3600);
   let delayMax = Number(raw.randomDelayMax);
-  if (!Number.isFinite(delayMax) || delayMax < delayMin) delayMax = 300;
+  if (!Number.isFinite(delayMax) || delayMax < 0) delayMax = 300;
+  // 上下限倒置时收敛到同一值，绝不能把 max 写死回 300 导致 max < min
+  if (delayMax < delayMin) delayMax = delayMin;
+  delayMax = Math.min(Math.max(delayMax, delayMin), 3600);
   // 每天最早开始时刻（HH:mm）：「不早于该时刻才自动运行」，三种模式统一生效。
   // 老配置缺字段回落 09:00（上午 9 点）；非法值同样回 09:00。
   const rawStart = hhmmToMinutes(raw.startTime);

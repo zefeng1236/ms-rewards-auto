@@ -534,14 +534,14 @@ export function createWebApi(): ElectronApi {
     onUpdateDownloadProgress: () => () => {},
 
     /* ---------------- 事件订阅 ---------------- */
-    onRunning: (cb) => { subscribe("running", cb as (v: never) => void); },
-    onLog: (cb) => { subscribe("log", cb as (v: never) => void); },
-    onAccounts: (cb) => { subscribe("accounts", cb as (v: never) => void); },
-    onAppearance: (cb) => { subscribe("appearance", cb as (v: never) => void); },
-onBgProgress: (cb) => subscribe("bg-progress", cb as (v: never) => void),
-  onChromiumStatus: (cb) => { subscribe("chromium-status", cb as (v: never) => void); },
-  onFingerprintStatus: (cb) => { subscribe("fingerprint-status", cb as (v: never) => void); },
-  onInstallProgress: (cb) => subscribe("install-progress", cb as (v: never) => void),
+    onRunning: (cb) => subscribe("running", cb as (v: never) => void),
+    onLog: (cb) => subscribe("log", cb as (v: never) => void),
+    onAccounts: (cb) => subscribe("accounts", cb as (v: never) => void),
+    onAppearance: (cb) => subscribe("appearance", cb as (v: never) => void),
+    onBgProgress: (cb) => subscribe("bg-progress", cb as (v: never) => void),
+    onChromiumStatus: (cb) => subscribe("chromium-status", cb as (v: never) => void),
+    onFingerprintStatus: (cb) => subscribe("fingerprint-status", cb as (v: never) => void),
+    onInstallProgress: (cb) => subscribe("install-progress", cb as (v: never) => void),
     onAccountStatus: (cb) => subscribe("account-status", cb as (v: never) => void),
     onAccountLog: (cb) => subscribe("account-log", cb as (v: never) => void),
   };

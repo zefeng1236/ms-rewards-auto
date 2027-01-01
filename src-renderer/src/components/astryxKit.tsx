@@ -16,6 +16,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { createISOTimeString } from "@astryxdesign/core/utils";
 import type { CSSProperties } from "react";
 import { GlassLayer } from "./liquid-glass";
+import { useOpaquePreset } from "./presetContext";
 
 export { ProgressBar as AstryxProgressBar } from "@astryxdesign/core/ProgressBar";
 export { Spinner as AstryxSpinner } from "@astryxdesign/core/Spinner";
@@ -84,6 +85,21 @@ export function AstryxTimeInput({
   label: string;
   isLabelHidden?: boolean;
 }) {
+  const isOpaque = useOpaquePreset();
+  if (isOpaque) {
+    return (
+      <TimeInput
+        label={label}
+        isLabelHidden={isLabelHidden}
+        hourFormat="24h"
+        presentation="bottom-sheet"
+        size="sm"
+        value={createISOTimeString(value) ?? undefined}
+        onChange={(v) => onChange(v ?? "")}
+        containerClassName="astryx-time-field astryx-time-opaque"
+      />
+    );
+  }
   return (
     // 2026-12-19：Astryx 的 .astryx-time-input 自带实色深底 + 描边（用户截图那条黑条），
     // 不是液态玻璃。用官方 GlassLayer 包一层宿主外壳，再把内层底色/描边抹掉（见 global.css

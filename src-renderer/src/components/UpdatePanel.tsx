@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { GlassButton } from "./glassKit";
 import { api } from "../api/ipc";
 import { DISPLAY_VERSION } from "../version";
+import { useAppState } from "../hooks/useAppState";
 import type { AppConfig, CheckAppUpdateResult, ReleaseNotesResult } from "../types";
 
 /**
@@ -22,7 +23,10 @@ import type { AppConfig, CheckAppUpdateResult, ReleaseNotesResult } from "../typ
  *   用户想回看的是「我这个版本改了什么」，拿最新版的日志糊弄他没意义。
  */
 export function UpdatePanel({ onShowNotes }: { onShowNotes?: (notes: ReleaseNotesResult) => void }) {
+  const { setUpdateInfo } = useAppState();
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [configErr, setConfigErr] = useState<string | null>(null);
+  const [configRetryTick, setConfigRetryTick] = useState(0);
   const update = config?.update;
   const silent = !!update?.silentDownload;
 
@@ -49,19 +53,25 @@ export function UpdatePanel({ onShowNotes }: { onShowNotes?: (notes: ReleaseNote
     };
   }, []);
 
-  // 自己读一次全局配置：省得父组件层层透传，也避免首帧读到 undefined
+  // 自己读一次全局配置：省得父组件层层透传，也避免首帧读到 undefined；失败时给出重试入口
   useEffect(() => {
     let alive = true;
+    setConfigErr(null);
     api
       .getGlobalConfig()
       .then((c) => {
-        if (alive) setConfig(c || null);
+        if (!alive) return;
+        setConfig(c || null);
+        setConfigErr(null);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (!alive) return;
+        setConfigErr(String((e as Error)?.message || e || "读取全局配置失败"));
+      });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [configRetryTick]);
 
   // 平台名：给中文展示用（与设置项 platform 的英文值区分开）
   //
@@ -121,6 +131,7 @@ export function UpdatePanel({ onShowNotes }: { onShowNotes?: (notes: ReleaseNote
     try {
       const r = await api.checkAppUpdate();
       setResult(r || null);
+      if (r && r.ok) setUpdateInfo(r.updateAvailable ? r : null);
     } catch {
       setResult({ ok: false, updateAvailable: false, currentVersion: runtimeVer, latestVersion: "", downloadUrl: "", assetName: "", pageUrl: "", releaseNotes: "", publishedAt: "", error: "网络异常，无法连接更新服务器" });
     } finally {
@@ -151,6 +162,14 @@ export function UpdatePanel({ onShowNotes }: { onShowNotes?: (notes: ReleaseNote
       </div>
 
       {/* ① 后台静默下载开关 */}
+      {configErr && (
+        <div className="field-row" style={{ alignItems: "center", color: "var(--danger, #f85149)" }}>
+          <div style={{ flex: 1, fontSize: 12 }}>读取更新配置失败：{configErr}</div>
+          <GlassButton variant="glass" controlSize="small" onClick={() => setConfigRetryTick((n) => n + 1)}>
+            重试
+          </GlassButton>
+        </div>
+      )}
       <div className="field-row" style={{ alignItems: "center" }}>
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 600 }}>后台静默下载新版本</div>

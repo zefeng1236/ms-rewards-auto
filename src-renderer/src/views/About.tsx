@@ -402,9 +402,16 @@ export function About() {
           </div>
           <div className="dep-chips">
             {TRANSITIVE_DEPS.map((d) => (
-              <span className="dep-chip" key={d.name} title={`${d.name} · ${d.license}`}>
+              <span
+                className="dep-chip"
+                key={d.name}
+                tabIndex={0}
+                aria-label={`${d.name} ${d.version} · ${d.license}`}
+                title={`${d.name} · ${d.license}`}
+              >
                 {d.name}
                 <span className="dep-chip-ver">{d.version}</span>
+                <span className="dep-chip-lic">{d.license}</span>
               </span>
             ))}
           </div>
@@ -414,9 +421,16 @@ export function About() {
           </div>
           <div className="dep-chips">
             {DEV_DEPS.map((d) => (
-              <span className="dep-chip" key={d.name} title={`${d.name} · ${d.license}`}>
+              <span
+                className="dep-chip"
+                key={d.name}
+                tabIndex={0}
+                aria-label={`${d.name} ${d.version} · ${d.license}`}
+                title={`${d.name} · ${d.license}`}
+              >
                 {d.name}
                 <span className="dep-chip-ver">{d.version}</span>
+                <span className="dep-chip-lic">{d.license}</span>
               </span>
             ))}
           </div>

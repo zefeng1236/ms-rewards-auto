@@ -13,13 +13,13 @@ const hitokotoModule = require("./hitokoto");
  * 跟账户业务配置分开存：外观是「这台机器上这个用户的偏好」，
  * 跟账户无关，也不该被账户的「遵循全局设置」开关影响。
  *
- * 预设只保留两档：液态玻璃（CSS 级半透明面板）与不透明（实心面板），
- * 全部纯 CSS 热切换，无需重启窗口。
+ * 预设只保留两档：液态玻璃（半透明玻璃面板与控件）与不透明（Astryx 实心设计系统），
+ * 全部支持热切换，无需重启窗口。
  */
 
 const FILE = sp.resolve("appearance.json");
 
-/** 两套外观预设，均为纯 CSS 效果，可热切换 */
+/** 两套外观预设，均可热切换 */
 const PRESETS = {
   normal: { label: "液态玻璃", needsRestart: false },
   opaque: { label: "不透明",   needsRestart: false },

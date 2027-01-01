@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { GlassButton, GlassSwitch } from "./glassKit";
-import { Input, InputNumber, Modal, SelectOption } from "./liquidGlassCompat";
+import { Input, InputNumber, Modal, SelectOption, toast } from "./liquidGlassCompat";
 import { GlassChoiceMenu, NumberField, Section, SelectField, SwitchField, TextField, TimeField } from "./fields";
 import { DesktopAppMissingDialog } from "./DesktopAppMissingDialog";
 import { CloseGlyph } from "./CloseButton";
@@ -257,12 +257,16 @@ export function SettingsForm({
   const openDesktopStore = async () => {
     setStoreBusy(true);
     try {
-      await api.openDesktopStore();
-    } catch {
-      /* 系统没关联商店时静默：弹窗仍会关掉，用户可自行搜索应用名 */
+      const r = await api.openDesktopStore() as unknown as { ok?: boolean; error?: string } | undefined;
+      if (r && r.ok === false) {
+        toast.error(r.error || "打开 Microsoft Store 失败，请手动搜索安装");
+        return;
+      }
+      setDeskMissing(false);
+    } catch (e) {
+      toast.error(`打开 Microsoft Store 失败：${String((e as Error)?.message || e || "未知错误")}`);
     } finally {
       setStoreBusy(false);
-      setDeskMissing(false);
     }
   };
 
@@ -398,11 +402,9 @@ export function SettingsForm({
                     : "实验性功能"
                   : undefined
               }
-              // 暂缓上线期间一律显示为关闭：哪怕老配置里是 true，实际也不会执行
-              // （runner / desktop-app 都按闸门跳过）。显示「开启 + 禁用」会让人以为它还在跑。
-              checked={
-                key === "desktopApp" && deskDelayed.delayed ? false : !!value.tasks?.[key]
-              }
+              // 如实反映持久化配置值，仅在暂缓上线期间禁用并配合 Tag 提示暂不执行，
+              // 避免用户分不清「自己没开」还是「已开但暂缓」。
+              checked={!!value.tasks?.[key]}
               // 探测要跑一次 PowerShell（1~2 秒），期间禁用以防连点拨出两个状态
               disabled={(key === "desktopApp" && deskChecking) || (key === "desktopApp" && deskDelayed.delayed)}
               onChange={(v) => void handleTaskToggle(key, v)}
@@ -818,7 +820,11 @@ export function SettingsForm({
               value={value.schedule?.randomDelayMin ?? 20}
               min={0}
               max={3600}
-              onChange={(v) => patchSchedule({ randomDelayMin: Math.max(0, v) })}
+              onChange={(v) => {
+                const nextMin = Math.min(3600, Math.max(0, v));
+                const curMax = value.schedule?.randomDelayMax ?? 300;
+                patchSchedule(nextMin > curMax ? { randomDelayMin: nextMin, randomDelayMax: nextMin } : { randomDelayMin: nextMin });
+              }}
             />
             <NumberField
               label="最长等待（秒）"
@@ -826,7 +832,11 @@ export function SettingsForm({
               value={value.schedule?.randomDelayMax ?? 300}
               min={0}
               max={3600}
-              onChange={(v) => patchSchedule({ randomDelayMax: Math.max(0, v) })}
+              onChange={(v) => {
+                const nextMax = Math.min(3600, Math.max(0, v));
+                const curMin = value.schedule?.randomDelayMin ?? 20;
+                patchSchedule(nextMax < curMin ? { randomDelayMin: nextMax, randomDelayMax: nextMax } : { randomDelayMax: nextMax });
+              }}
             />
           </div>
         )}

@@ -274,7 +274,11 @@ function deepMerge(base, extra) {
 }
 
 /** 业务字段名单：判断一份老配置里是否真的存过设置 */
-const BIZ_KEYS = ["tasks", "region", "search", "schedule", "notice", "logging"];
+// 业务对象键：取 globalConfig.GLOBAL_DEFAULTS 的全部对象型顶层字段（与全局配置可持久化业务字段完全对齐），
+// 避免新增配置组（limits/claimSchedule/browser 等）在账户独立配置或老配置迁移时被漏掉。
+const BIZ_KEYS = Object.keys(globalConfig.GLOBAL_DEFAULTS || {}).filter((k) =>
+  globalConfig.GLOBAL_DEFAULTS[k] && typeof globalConfig.GLOBAL_DEFAULTS[k] === "object" && !Array.isArray(globalConfig.GLOBAL_DEFAULTS[k])
+);
 
 /**
  * 老配置迁移

@@ -270,15 +270,19 @@ export function AccountDetail({
 }) {
   const { accounts, refreshAccounts, running, getAccountStatus } = useAppState();
   const [globalCfg, setGlobalCfg] = useState<AppConfig | null>(null);
+  const [globalCfgErr, setGlobalCfgErr] = useState<string | null>(null);
+  const [globalCfgTick, setGlobalCfgTick] = useState(0);
   const [overrides, setOverrides] = useState<DeepPartial<AppConfig> | null>(null);
+  const [overrideExpanded, setOverrideExpanded] = useState(true);
   const [renameOpen, setRenameOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   // 「立即完成当日全部任务」的二次确认弹窗（5 秒倒计时）
   const [forceConfirmOpen, setForceConfirmOpen] = useState(false);
 
+  const missingSelected = !!selectedId && accounts.length > 0 && !accounts.some((a) => a.id === selectedId);
   const account = useMemo(
-    () => accounts.find((a) => a.id === selectedId) || accounts[0] || null,
+    () => (selectedId ? accounts.find((a) => a.id === selectedId) || null : accounts[0] || null),
     [accounts, selectedId]
   );
 
@@ -342,19 +346,32 @@ export function AccountDetail({
     };
   }, [account?.id, useGlobal]);
 
-  // 独立设置表单的显示值：未覆盖的字段以全局值为起点
+  // 独立设置表单的显示值：每次切换账号或切回独立模式时拉取最新全局配置，避免沿用陈旧基准
   useEffect(() => {
+    let alive = true;
+    setGlobalCfgErr(null);
     api
       .getGlobalConfig()
-      .then(setGlobalCfg)
-      .catch(() => setGlobalCfg(null));
-  }, []);
+      .then((c) => {
+        if (!alive) return;
+        setGlobalCfg(c);
+        setGlobalCfgErr(null);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setGlobalCfg(null);
+        setGlobalCfgErr(String((e as Error)?.message || e || "读取全局配置失败"));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [account?.id, useGlobal, globalCfgTick]);
 
   const formValue = useMemo<AppConfig | null>(() => {
     if (!account) return null;
     if (useGlobal) return account.config;
-    const base = globalCfg || account.config;
-    return overrides ? mergeDeep(base, overrides) : base;
+    if (!globalCfg) return null;
+    return overrides ? mergeDeep(globalCfg, overrides) : globalCfg;
   }, [account, useGlobal, globalCfg, overrides]);
 
   const saveOverrides = useCallback(
@@ -562,6 +579,22 @@ export function AccountDetail({
   };
 
   if (!account) {
+    if (missingSelected) {
+      return (
+        <AppCard>
+          <Empty
+            image="⚠️"
+            title="所选账号不存在或已被删除"
+            description="为避免误改其他账号配置，已停止自动回退到首个账号。"
+          />
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+            <GlassButton variant="glassProminent" controlSize="small" onClick={() => onSelect(accounts[0].id)}>
+              切换到第一个账号
+            </GlassButton>
+          </div>
+        </AppCard>
+      );
+    }
     return (
       <AppCard>
         <Empty
@@ -844,17 +877,51 @@ export function AccountDetail({
               : "当前使用独立设置，不受全局设置影响。未单独调整的项以切换时的全局值为起点。"}
           </div>
 
-          {!useGlobal && formValue && (
+          {!useGlobal && globalCfgErr && (
+            <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, color: "var(--danger, #f85149)", fontSize: 12 }}>
+              <span>读取全局基准配置失败：{globalCfgErr}</span>
+              <GlassButton variant="glass" controlSize="small" onClick={() => setGlobalCfgTick((n) => n + 1)}>
+                重试
+              </GlassButton>
+            </div>
+          )}
+
+          {!useGlobal && !globalCfgErr && formValue && (
             <div style={{ marginTop: 12 }}>
-              <SettingsForm
-                value={formValue}
-                onChange={(patch) => void saveOverrides(patch)}
-                onTestPush={async (notice) => {
-                  const r = await api.testPush(notice);
-                  if (r.ok === false) toast.error(r.error || "推送失败");
-                  else toast.success("测试推送已发送，详见日志");
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: "8px 12px",
+                  borderRadius: 10,
+                  border: "1px solid color-mix(in srgb, var(--accent, #3b82f6) 35%, transparent)",
+                  background: "color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent)",
+                  fontSize: 12,
+                  color: "var(--text-dim, #b6bfcf)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  flexWrap: "wrap",
                 }}
-              />
+              >
+                <span>
+                  正在编辑账号「<strong style={{ color: "var(--text, #e9edf5)" }}>{account.name}</strong>」的独立设置（不影响全局及其他账号）
+                </span>
+                <GlassButton variant="plain" controlSize="small" onClick={() => setOverrideExpanded((v) => !v)}>
+                  {overrideExpanded ? "收起设置" : "展开设置"}
+                </GlassButton>
+              </div>
+              {overrideExpanded && (
+                <SettingsForm
+                  value={formValue}
+                  onChange={(patch) => void saveOverrides(patch)}
+                  onTestPush={async (notice) => {
+                    const r = await api.testPush(notice);
+                    if (r.ok === false) toast.error(r.error || "推送失败");
+                    else toast.success("测试推送已发送，详见日志");
+                  }}
+                />
+              )}
             </div>
           )}
         </AppCard>

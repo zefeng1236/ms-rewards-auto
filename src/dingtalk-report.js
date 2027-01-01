@@ -45,6 +45,8 @@ function dateStrOf(now) {
 function isOnline(rec, now) {
   const t = Date.parse((rec && rec.at) || "");
   if (!Number.isFinite(t)) return false;
+  // 限制未来时钟偏差下界（容忍 5 分钟误差），防系统时钟超前导致永久判「在线」
+  if (now - t <= -5 * 60 * 1000) return false;
   return now - t < ONLINE_WINDOW_MS;
 }
 

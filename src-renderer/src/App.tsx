@@ -54,8 +54,8 @@ function Shell() {
     );
   };
   // 修复玻璃库指针光晕不跟手的 bug（详见 hook 注释）
-  // 指针光晕独立开关：与玻璃表面解耦（玻璃 fallback 面板同样带 .lg-surface，光晕仍可见）
-  useLiquidGlassHalo(appearance?.pointerHalo === true);
+  // 指针光晕独立开关：与玻璃表面解耦；不透明（Astryx）预设下不挂玻璃光晕逻辑
+  useLiquidGlassHalo(appearance?.preset !== "opaque" && appearance?.pointerHalo === true);
   // 首次启动向导：setup.done 为 false 时挡在最前面，走完写入 done=true
   const [setup, setSetup] = useState<SetupState | null>(null);
   // 保险库状态：已启用加密但未解锁时，用锁屏挡住主界面
@@ -255,7 +255,7 @@ function Shell() {
   // 首次启动：向导走完才进主界面
   if (!setup.done) {
     return (
-      <LiquidGlassConfig appearance={resolvedTheme} forceFallback={!appearance?.glass} theme={glassTheme}>
+      <LiquidGlassConfig appearance={resolvedTheme} preset={appearance?.preset} forceFallback={!appearance?.glass} theme={glassTheme}>
         <SetupWizard onDone={() => setSetup({ ...setup, done: true })} />
         {/* 向导是独立 early-return 分支，不经过主界面的 <Toaster/>；
             保存数字密钥 / 下载 txt 等操作的 toast 必须在这里单独挂一个，
@@ -272,7 +272,7 @@ function Shell() {
   // 已启用加密但本次没解开：挡在锁屏后，解不出登录态就不能跑任务
   if (vault.configured && !vault.unlocked) {
     return (
-      <LiquidGlassConfig appearance={resolvedTheme} forceFallback={!appearance?.glass} theme={glassTheme}>
+      <LiquidGlassConfig appearance={resolvedTheme} preset={appearance?.preset} forceFallback={!appearance?.glass} theme={glassTheme}>
         <VaultLock onUnlocked={() => setVault({ ...vault, unlocked: true })} />
         <Toaster position="bottom-right" max={3} />
         <BgProgressBubble />
@@ -290,6 +290,7 @@ function Shell() {
     // 比自己维护两套样式干净得多。
     <LiquidGlassConfig
       appearance={resolvedTheme}
+      preset={appearance?.preset}
       forceFallback={!appearance?.glass}
       theme={glassTheme}
     >

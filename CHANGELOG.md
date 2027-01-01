@@ -2,6 +2,33 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
+## 0.19.0
+
+发布日期：2027-01-01 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.0.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.0`（`latest` 同步推送）。
+
+本版将「不透明」外观预设全面重构为 Astryx 实心设计系统，完成双预设界面质感、表单像素级对齐与全局动效升级，并落地全链路代码与前端审计修复。
+
+### 外观：不透明预设改用 Astryx 实心设计系统重做
+
+- 新增 `presetContext.tsx` 与静态暗色主题 `astryxTheme.ts`（`rewards-opaque`），`LiquidGlassConfig` 与 `App.tsx` 三条分支（向导 / 锁屏 / 主界面）统一透传 `preset`；切换到「不透明（Astryx）」后自动关闭玻璃光晕与 WebGL2 渲染。
+- `glassKit.tsx` 全部 11 类控件（按钮、Action Button、工具栏按钮组、开关、滑块、分段控件、下拉、输入框、徽标、卡片）、`astryxKit.tsx` 时间选择器及 `fields.tsx` 短列表下拉菜单在不透明预设下全部热切换为 `@astryxdesign/core` 实心深色组件，DOM 中零 `[data-glass-host]` 与零玻璃画布。
+- 动态用户主题色 `--accent` 通过 CSS 变量桥接至 Astryx `--color-accent` 等令牌；不透明模式下自动禁用仅玻璃生效的 3 项设置（液态玻璃表面、鼠标指针光晕、面板不透明度）并补充提示。
+
+### 界面：质感升级、像素级对齐与全局动效优化
+
+- 统一双预设表单控件高度（液态玻璃 **36px** / Astryx 不透明 **34px**）与同排标签基线：修复 `GlassSelect` 不透明标签与 `.field-label` 高度差、`glass-select-field` 间距偏差、`InputNumber` 拉伸、「开机启动延迟」宽度（「878px」→「96px」）、「点击 × 关闭主窗口时」垂直居中（`0px` 偏差）及密码输入框高度。
+- 深化不透明预设深石板表面阶梯（`#0a0d13` / `#131823` / `#19202e`），为侧栏、顶栏、卡片、弹窗与统计小卡补充顶部微高光边线，升级表格悬停、聚焦环与 `6px` 细滚动条。
+- 优化全局缓动令牌与动效：升级页面切换 `.view-enter`，新增区块与统计卡阶梯入场（`backwards` 不锁住悬停抬起）、完整侧栏 1–7 项错峰滑入、原生 `<dialog>` 弹窗/遮罩与 Toast/日志控制台丝滑入场、在线状态点呼吸光晕与卡片/按钮按压微反馈，全部接入 `prefers-reduced-motion` 自动降级。
+
+### 稳定性与全链路审计修复
+
+- **后端**：修复每日配额 `null` 上限判断、批处理取消状态传递与重置、`net-egress` 引用栈释放、空 `accountId` 拒绝写操作（fail-closed）、手动操作与指纹浏览器下载互斥锁及停止联动、`saveTextFile` 文件名清洗与壁纸下载 `file:` 白名单、`aria2` 环境清理与错误回收、`.bak` 更新回滚、钉钉在线判定时钟偏移下界及 Web API 并发保护（保留锁屏后台挂机不变）。
+- **前端与构建**：`vite.web.config.ts` 对齐桌面版 Tailwind v4 / `dedupe` / `@/` 别名；全部事件订阅补齐卸载清理；更新状态全局共享同步侧栏 `NEW` 徽标；`Toaster` 升级 `popover="manual"` Top Layer；`1181–1260px` 窄窗表格溢出恢复横向滚动；向导风险确认框迁入原生 `<dialog>` 并补齐无障碍标签；关于页依赖芯片支持键盘聚焦并直接展示许可证。
+
+### 守卫与回归
+
+- `scripts/selfcheck.js` 扩充至 **1303 项**；新增不透明预设 Astryx 双模分流守卫与 `test-astryx-kit.js` 用例 ⑨、`test-account-safety.js` 空账号拒绝用例；全量 34 个离线测试通过。
+
 ## 0.18.1
 
 发布日期：2026-12-27 · Windows 安装包 `MS-Rewards-Auto-Setup-0.18.1.exe`

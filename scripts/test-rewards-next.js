@@ -216,7 +216,7 @@ async function main() {
     const log = [];
     const ledgerDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "msr-next-write-"));
     try {
-      const r = await acts.runActivities({}, { dryRun: false, request: fakeRequest(log), ledgerDir, gapMs: 0 });
+      const r = await acts.runActivities({ id: "test-acc" }, { dryRun: false, request: fakeRequest(log), ledgerDir, gapMs: 0 });
       assert.equal(r.dryRun, false);
       assert.ok(r.executed.length > 0);
       assert.equal(r.safety.allowed, 1, "默认每轮最多写 1 项");
@@ -238,8 +238,8 @@ async function main() {
     const ledgerDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "msr-next-repeat-"));
     try {
       const opts = { dryRun: false, request: fakeRequest(log), ledgerDir, gapMs: 0 };
-      const a = await acts.runActivities({}, opts);
-      const b = await acts.runActivities({}, opts);
+      const a = await acts.runActivities({ id: "test-acc" }, opts);
+      const b = await acts.runActivities({ id: "test-acc" }, opts);
       assert.equal(a.executed.length, 1);
       assert.equal(b.executed.length, 0, "第二次应被冷却挡住");
       assert.equal(log.filter((x) => x.method === "POST").length, 1, "总共只能有 1 个 POST");

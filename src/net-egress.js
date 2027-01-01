@@ -251,9 +251,26 @@ function describe(decision, tun) {
     (t.tun ? "｜注意:TUN 三层接管时 direct 只绕开系统代理，不保证绕开虚拟网卡出口" : "");
 }
 
-/** 本轮任务出口决策的进程内缓存：浏览器打开时探测一次，供底层 Node 请求复用 */
+/** 本轮任务出口决策的进程内缓存：按引用栈维护，最后一个浏览器会话释放后清空，避免残留污染后续请求 */
 let runtime = null;
-function setRuntimeEgress(result) { runtime = result || null; }
+const runtimeStack = [];
+function setRuntimeEgress(result) {
+  if (!result) { runtime = null; runtimeStack.length = 0; return; }
+  runtime = result;
+}
+function pushRuntimeEgress(result) {
+  const entry = result || null;
+  runtimeStack.push(entry);
+  runtime = entry || runtimeStack.filter(Boolean).pop() || null;
+  let released = false;
+  return function releaseRuntimeEgress() {
+    if (released) return;
+    released = true;
+    const idx = runtimeStack.indexOf(entry);
+    if (idx >= 0) runtimeStack.splice(idx, 1);
+    runtime = runtimeStack.length ? (runtimeStack[runtimeStack.length - 1] || null) : null;
+  };
+}
 function runtimeRequestOptions() {
   return { node: nodeRequestOptions(runtime && runtime.decision, runtime && runtime.tun),
     tun: runtime && runtime.tun ? runtime.tun : { tun: false, preferIPv4: false } };
@@ -335,5 +352,6 @@ module.exports = {
   readWindowsTunState,
   resolveEgress,
   setRuntimeEgress,
+  pushRuntimeEgress,
   runtimeRequestOptions,
 };

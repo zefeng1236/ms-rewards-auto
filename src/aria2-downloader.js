@@ -134,12 +134,16 @@ function resetAria2Info() {
  * 交给 CreateProcess 的环境块可能出现重复键。这里统一收敛成一份大写键。
  * 同时**只清理重复**，不注入任何项目级代理地址（代理由用户系统环境决定）。
  */
-function cleanEnv() {
-  const env = { ...process.env };
+function cleanEnv(baseEnv) {
+  const env = { ...(baseEnv || process.env) };
   for (const lower of ["http_proxy", "https_proxy", "all_proxy", "no_proxy"]) {
     const upper = lower.toUpperCase();
     const keys = Object.keys(env).filter((k) => k.toLowerCase() === lower);
-    if (keys.length <= 1) continue;
+    if (keys.length === 1) {
+      if (keys[0] !== upper) { env[upper] = env[keys[0]]; delete env[keys[0]]; }
+      continue;
+    }
+    if (keys.length === 0) continue;
     const preferred = keys.includes(upper) ? upper : keys[0];
     const value = env[preferred];
     for (const k of keys) delete env[k];
@@ -334,7 +338,11 @@ async function downloadWithAria2({
       settled = true;
       resolve(r);
     };
-    child.on("error", (e) => done({ ok: false, fallback: true, error: `aria2-next 进程异常：${e.message}` }));
+    child.on("error", (e) => {
+      clearInterval(heartbeatTimer);
+      if (signal) { try { signal.removeEventListener("abort", onAbort); } catch {} }
+      done({ ok: false, fallback: true, error: `aria2-next 进程异常：${e.message}` });
+    });
     child.on("close", (code) => {
       clearInterval(heartbeatTimer);
       if (signal) {

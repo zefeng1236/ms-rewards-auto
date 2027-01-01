@@ -8,7 +8,7 @@ import { webLogout } from "../api/web";
 import { DISPLAY_VERSION } from "../version";
 import { useAppState } from "../hooks/useAppState";
 import type { ViewKey } from "../App";
-import type { CheckAppUpdateResult, FingerprintStatus, InstallProgress } from "../types";
+import type { FingerprintStatus, InstallProgress } from "../types";
 
 /* 线性图标（24 viewBox / stroke currentColor），随文字颜色联动 */
 const ICON_PROPS = {
@@ -201,15 +201,36 @@ export function Sidebar({
   swSection?: string | null;
   onSwSectionClick?: (key: string) => void;
 }) {
-  const { chromium, logOpen, setLogOpen, accounts, hitokoto, hitokotoPosition } = useAppState();
+  const { chromium, logOpen, setLogOpen, accounts, hitokoto, hitokotoPosition, updateInfo, setUpdateInfo } = useAppState();
 
   /** 点击一言复制到剪切板 */
   const copyHitokoto = () => {
     if (!hitokoto) return;
-    navigator.clipboard?.writeText(hitokoto).then(
-      () => toast.success("一言已复制"),
-      () => {}
-    );
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = hitokoto;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) toast.success("一言已复制");
+        else toast.error("当前环境不支持自动复制，请手动复制");
+      } catch {
+        toast.error("当前环境不支持自动复制，请手动复制");
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(hitokoto).then(
+        () => toast.success("一言已复制"),
+        () => fallbackCopy()
+      );
+    } else {
+      fallbackCopy();
+    }
   };
   const [installing, setInstalling] = useState(false);
   const [progress, setProgress] = useState<InstallProgress | null>(null);
@@ -222,7 +243,6 @@ export function Sidebar({
   /* 应用更新检查：启动后查一次 GitHub Releases（主进程/Web 端自动走 gh-proxy 加速）。
      查到更新 → logo 右上角亮 NEW 徽标；点徽标弹更新日志（可滚动）+ 立即更新/取消。
      查询失败（离线 / 仓库未开源）一律静默，不弹错误骚扰用户。 */
-  const [updateInfo, setUpdateInfo] = useState<CheckAppUpdateResult | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -237,7 +257,7 @@ export function Sidebar({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [setUpdateInfo]);
 
   // Web 版的「退出登录」只在真的存在登录态时才有意义。
   // 保险库没设密码时服务端 needLogin=false、根本不下发会话，此时点按钮
@@ -348,15 +368,18 @@ export function Sidebar({
     (api as any).fingerprintStatus?.()
       .then((v: FingerprintStatus) => { if (alive) setFp(v); })
       .catch(() => { /* 读不到就不显示该徽章 */ });
-    const off = (api as any).onFingerprintStatus?.((v: FingerprintStatus) => setFp(v));
+    const off = (api as any).onFingerprintStatus?.((v: FingerprintStatus) => {
+      setFp(v);
+      if (v && v.downloading === false) setFpProg(null);
+    });
     return () => {
       alive = false;
       if (typeof off === "function") off();
     };
   }, []);
 
-  // 下载中（stage=fingerprint 且未到 100%）才显示进度态
-  const fpDownloading = !!fpProg && !(typeof fpProg.pct === "number" && fpProg.pct >= 100);
+  // 下载态优先以主进程 status.downloading 为准；取消/失败清空 fpProg 后不会卡在下载中
+  const fpDownloading = Boolean(fp?.downloading) || (!!fpProg && !(typeof fpProg.pct === "number" && fpProg.pct >= 100));
 
   const onInstall = async () => {
     setInstalling(true);
@@ -365,12 +388,13 @@ export function Sidebar({
       const r = await api.installBrowser();
       if (r.ok) {
         toast.success("Chromium 安装完成");
-        setProgress(null);
       } else {
         toast.error(r.error || "Chromium 安装失败");
-        setProgress(null);
       }
+    } catch (e) {
+      toast.error(`Chromium 安装失败：${String((e as Error)?.message || e || "未知错误")}`);
     } finally {
+      setProgress(null);
       setInstalling(false);
     }
   };

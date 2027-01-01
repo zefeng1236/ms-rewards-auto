@@ -65,6 +65,8 @@ const IS_SMOKE = process.argv.includes("--smoke");
 const DEV_SERVER = "http://localhost:5173/";
 let mainWindow = null;
 let running = false;
+let manualOpBusy = 0;       // 手动领取/桌面手动任务重入锁（不占用主 running 标志，避免「停止任务」误伤无关项，但互斥启动）
+let fingerprintInstallBusy = false; // 环境拟真浏览器安装独立运行态（与账户任务 running 解耦）
 /**
  * 是否正在跑**账户任务**（区别于 running）。
  *
@@ -1665,6 +1667,11 @@ async function startAllTasks(opts = {}) {
 /** 停止当前任务：IPC `app:stop` 与托盘「停止任务」共用 */
 function stopTasks() {
   if (!running) return { ok: false, error: "当前没有正在运行的任务" };
+  if (!taskRunning && fingerprintInstallController) {
+    logger.warn("收到停止指令，正在取消环境拟真浏览器下载...");
+    try { fingerprintInstallController.abort(); } catch {}
+    return { ok: true };
+  }
   logger.warn("收到停止指令，正在中断当前任务...");
   cancel.abort();
   return { ok: true };
@@ -1936,7 +1943,7 @@ function registerIpc() {
           const info = await rewards.getRewardsInfo(ctx);
           if (info && info.ok) {
             const st = ctx.state.get();
-            if (info.balance > 0) st.lastBalance = info.balance;
+            if (Number.isFinite(info.balance) && info.balance >= 0) st.lastBalance = info.balance;
             if (Number.isFinite(info.todayTotal)) {
               st.todayPointsServer = info.todayTotal;
               st.todayPoints = info.todayTotal;
@@ -1949,7 +1956,7 @@ function registerIpc() {
             st.lastRunDate = ctx.state.getDateNum();
             ctx.state.save();
             logger.success(
-              `积分已刷新：总积分 ${info.balance}，今日已得 ${info.todayTotal}，PC搜索 ${info.pc.progress}/${info.pc.max}`
+              `积分已刷新：总积分 ${info.balance}，今日已得 ${info.todayTotal}，PC搜索 ${info.pc ? info.pc.progress : "-"}/${info.pc ? info.pc.max : "-"}`
             );
           } else {
             logger.warn("积分信息获取失败，卡片数据未更新");
@@ -2155,15 +2162,20 @@ function registerIpc() {
   ipcMain.handle("account:claimNow", async (_e, id) => {
     const vg = vaultGuard();
     if (vg) return { ok: false, gained: 0, message: vg.error || "保险库未解锁", error: vg.error };
-    if (running) return { ok: false, gained: 0, message: "已有任务正在运行，请稍候", error: "已有任务正在运行" };
+    if (running || taskRunning || manualOpBusy || fingerprintInstallBusy) {
+      return { ok: false, gained: 0, message: "已有任务或手动操作正在运行，请稍候", error: "已有任务或手动操作正在运行" };
+    }
     const acc = accounts.get(id);
     if (!acc) return { ok: false, gained: 0, message: "账户不存在", error: "账户不存在" };
+    manualOpBusy++;
     try {
       return await tasks.taskClaimNow(accounts.context(id));
     } catch (e) {
       const msg = String((e && e.message) || e).slice(0, 160);
       logger.warn(`手动领取失败: ${msg}`);
       return { ok: false, gained: 0, message: `领取失败：${msg}`, error: msg };
+    } finally {
+      manualOpBusy--;
     }
   });
 
@@ -2173,9 +2185,12 @@ function registerIpc() {
   ipcMain.handle("account:desktopRunManual", async (_e, id) => {
     const vg = vaultGuard();
     if (vg) return { ok: false, ran: false, message: vg.error || "保险库未解锁", error: vg.error };
-    if (running) return { ok: false, ran: false, message: "已有任务正在运行，请稍候", error: "已有任务正在运行" };
+    if (running || taskRunning || manualOpBusy || fingerprintInstallBusy) {
+      return { ok: false, ran: false, message: "已有任务或手动操作正在运行，请稍候", error: "已有任务或手动操作正在运行" };
+    }
     const acc = accounts.get(id);
     if (!acc) return { ok: false, ran: false, message: "账户不存在", error: "账户不存在" };
+    manualOpBusy++;
     try {
       // 手动按钮同样是独立入口：绑定账号上下文，执行期日志才进详情页运行日志
       return await logger.withContext(id, acc.name, () => runner.runDesktopManual(accounts.context(id)));
@@ -2183,6 +2198,8 @@ function registerIpc() {
       const msg = String((e && e.message) || e).slice(0, 160);
       logger.warn(`手动执行桌面任务失败: ${msg}`);
       return { ok: false, ran: false, message: `执行失败：${msg}`, error: msg };
+    } finally {
+      manualOpBusy--;
     }
   });
 
@@ -2204,6 +2221,16 @@ function registerIpc() {
   // ---- 环境拟真浏览器（可选增强，见 src/fingerprint-browser.js）----
   ipcMain.handle("app:fingerprintStatus", () => fpBrowser.status());
   ipcMain.handle("app:installFingerprint", async (_e, opts) => {
+    if (fingerprintInstallBusy) return { ok: false, error: "环境拟真浏览器正在安装中" };
+    if (manualOpBusy) return { ok: false, error: "手动任务正在运行，请稍候再安装" };
+    fingerprintInstallBusy = true;
+    try {
+      return await runInstallFingerprintImpl(opts);
+    } finally {
+      fingerprintInstallBusy = false;
+    }
+  });
+  async function runInstallFingerprintImpl(opts) {
     // ⚠️ 手动优先于后台：后台静默下载必须**先中止**再往下走。
     //
     // 为什么必须中止而不是只做「已存在就拒绝」（2026-10-06 实修）：
@@ -2226,8 +2253,15 @@ function registerIpc() {
     if (taskRunning) {
       logger.warn("手动安装环境拟真浏览器：先终止正在执行的账户任务");
       cancel.abort();
-      // 给协作式取消一点时间落地（长任务在可中断点退出、sleep 被唤醒）
-      await new Promise((r) => setTimeout(r, 800));
+      // 轮询确认账户任务真正退出（最长 5 秒），避免固定 800ms 未退出就替换内核触发 EBUSY
+      const waitDeadline = Date.now() + 5000;
+      while (taskRunning && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (taskRunning) {
+        logger.warn("账户任务在 5 秒内未完全退出，中止本次内核安装以免占用冲突");
+        return { ok: false, error: "正在等待账户任务退出，请稍后再试" };
+      }
     }
     if (fingerprintInstallController) return { ok: false, error: "环境拟真浏览器正在下载，请稍候" };
     fingerprintInstallController = new AbortController();
@@ -2259,7 +2293,7 @@ function registerIpc() {
       pushFingerprintStatus();
       setRunning(false);
     }
-  });
+  }
 
   ipcMain.handle("app:cancelFingerprintInstall", () => {
     if (!fingerprintInstallController) return { ok: false, error: "当前没有正在下载的环境拟真浏览器" };
@@ -2780,9 +2814,20 @@ function registerIpc() {
     });
     if (r0.canceled || !r0.filePath) return { ok: false, canceled: true };
     try {
-      // 远端图源已被缓存成本地文件（见 backgroundSrc），此时直接复制即可
+      // 远端图源已被缓存成本地文件（见 backgroundSrc），此时直接复制即可。
+      // 安全边界：仅允许壁纸缓存目录、当前用户已选背景文件或内置默认壁纸。
       if (/^file:/i.test(url)) {
-        const srcPath = fileURLToPath(url);
+        const srcPath = path.resolve(fileURLToPath(url));
+        const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+        const allowedFiles = [
+          appearance.get()?.bgFile,
+          process.resourcesPath ? path.join(process.resourcesPath, "default-wallpaper.jpg") : "",
+          path.join(ROOT, "build", "default-wallpaper.jpg"),
+        ].filter(Boolean).map(norm);
+        const inCache = sp.isInside(sp.resolve("cache"), srcPath);
+        if (!inCache && !allowedFiles.includes(norm(srcPath))) {
+          return { ok: false, error: "不允许复制非壁纸来源的本地文件" };
+        }
         if (!fs.existsSync(srcPath)) return { ok: false, error: "缓存文件已丢失，请重新加载壁纸" };
         fs.copyFileSync(srcPath, r0.filePath);
         return { ok: true, path: r0.filePath, bytes: fs.statSync(srcPath).size };
@@ -2799,7 +2844,9 @@ function registerIpc() {
   ipcMain.handle("app:saveTextFile", async (_e, text, defaultName) => {
     if (typeof text !== "string" || !text) return { ok: false, error: "没有可保存的内容" };
     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-    const name = typeof defaultName === "string" && defaultName ? defaultName : `recovery-key-${stamp}`;
+    const rawName = typeof defaultName === "string" && defaultName ? defaultName : `recovery-key-${stamp}`;
+    const safeBase = path.basename(rawName).replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+/, "").trim();
+    const name = safeBase || `recovery-key-${stamp}`;
     const r0 = await dialog.showSaveDialog(mainWindow, {
       title: "保存为 txt 文件",
       defaultPath: path.join(app.getPath("downloads") || app.getPath("home"), `${name}.txt`),

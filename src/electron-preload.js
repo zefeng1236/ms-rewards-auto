@@ -203,12 +203,12 @@ contextBridge.exposeInMainWorld("api", {
   },
 
   // 实时运行状态（主进程在任务开始/结束时推送）
-  onRunning: (cb) => ipcRenderer.on("running", (_e, v) => cb(v)),
-  onLog: (cb) => ipcRenderer.on("log", (_e, line) => cb(line)),
+  onRunning: (cb) => { const h = (_e, v) => cb(v); ipcRenderer.on("running", h); return () => ipcRenderer.removeListener("running", h); },
+  onLog: (cb) => { const h = (_e, line) => cb(line); ipcRenderer.on("log", h); return () => ipcRenderer.removeListener("log", h); },
   // Chromium 就绪状态变化时推送（后台自动安装 / 手动安装完成后刷新徽标）
-  onChromiumStatus: (cb) => ipcRenderer.on("chromium-status", (_e, v) => cb(v)),
+  onChromiumStatus: (cb) => { const h = (_e, v) => cb(v); ipcRenderer.on("chromium-status", h); return () => ipcRenderer.removeListener("chromium-status", h); },
   // 环境拟真浏览器状态变化推送（安装 / 卸载后刷新面板）
-  onFingerprintStatus: (cb) => ipcRenderer.on("fingerprint-status", (_e, v) => cb(v)),  // Chromium 安装进度推送：{ stage, message?, pct?, speed?, eta?, loaded?, total? }
+  onFingerprintStatus: (cb) => { const h = (_e, v) => cb(v); ipcRenderer.on("fingerprint-status", h); return () => ipcRenderer.removeListener("fingerprint-status", h); },  // Chromium 安装进度推送：{ stage, message?, pct?, speed?, eta?, loaded?, total? }
   // 返回退订函数，组件卸载时调用避免重复订阅
   onInstallProgress: (cb) => {
     const handler = (_e, v) => cb(v);
@@ -229,9 +229,9 @@ contextBridge.exposeInMainWorld("api", {
     return () => ipcRenderer.removeListener("account-log", handler);
   },
   // 账户数据周期推送（卡片自动刷新，无需手动点按钮）
-  onAccounts: (cb) => ipcRenderer.on("accounts", (_e, list) => cb(list)),
+  onAccounts: (cb) => { const h = (_e, list) => cb(list); ipcRenderer.on("accounts", h); return () => ipcRenderer.removeListener("accounts", h); },
   // 外观变更推送（主进程保存后实时同步到渲染进程）
-  onAppearance: (cb) => ipcRenderer.on("appearance", (_e, v) => cb(v)),
+  onAppearance: (cb) => { const h = (_e, v) => cb(v); ipcRenderer.on("appearance", h); return () => ipcRenderer.removeListener("appearance", h); },
   // 壁纸下载进度推送：{ loaded, total, pct } 或 { done: true }
   onBgProgress: (cb) => {
     const handler = (_e, v) => cb(v);

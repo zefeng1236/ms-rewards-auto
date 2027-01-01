@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { GlassButton } from "../components/glassKit";
 import { AstryxCheckbox, AstryxProgressBar } from "../components/astryxKit";
-import { toast } from "../components/liquidGlassCompat";
+import { Input, Modal, toast } from "../components/liquidGlassCompat";
 import { api, IS_WEB } from "../api/ipc";
 import { saveRecoveryKeyToBrowser } from "../api/web";
 import { PasswordInput } from "../components/PasswordInput";
@@ -628,7 +628,7 @@ function PageVault({ onNext }: { onNext: () => void }) {
           : "日常启动由系统钥匙串自动解锁，不需要每次输密码。"}
       </p>
 
-      <button type="button" className={`wz-opt${enable ? " on" : ""}`} onClick={() => setEnable(true)} data-testid="opt-enable">
+      <button type="button" className={`wz-opt${enable ? " on" : ""}`} aria-pressed={enable} onClick={() => setEnable(true)} data-testid="opt-enable">
         <span className="wz-opt-main">
           <strong>启用加密（推荐）</strong>
           <span className="wz-switch" data-on={enable ? "1" : "0"}>
@@ -645,6 +645,7 @@ function PageVault({ onNext }: { onNext: () => void }) {
       <button
         type="button"
         className={`wz-opt${!enable ? " on" : ""}`}
+        aria-pressed={!enable}
         data-testid="opt-disable"
         onClick={() => {
           // 只有从「启用」切到「不启用」才需要风险确认；已经是关闭态则无需重复提示
@@ -751,8 +752,9 @@ function PageVault({ onNext }: { onNext: () => void }) {
           </label>
           <label className="wz-field">
             <span>密码提示（可选，明文保存）</span>
-            <input
+            <Input
               type="text"
+              size="sm"
               value={hint}
               onChange={(e) => setHint(e.target.value)}
               placeholder="给自己留一个提示（明文保存）"
@@ -761,80 +763,84 @@ function PageVault({ onNext }: { onNext: () => void }) {
         </div>
       )}
 
-      {/* 关闭加密前的风险确认：默认引导用户启用密码 */}
-      {confirmDisable && (
-        <div className="wz-modal-mask" role="dialog" aria-modal="true" aria-label="关闭加密的风险提示">
-          <div className="wz-modal">
-            <h3>确定不设置密码吗？</h3>
-            <p className="wz-modal-lead">
-              关闭后，MS登录 Cookie 与令牌将以<strong>明文</strong>存放在本机数据目录。
-              一旦电脑被他人使用、或数据目录被拷贝/同步，登录态就会<strong>直接泄露</strong>。
-            </p>
-            <p className="wz-modal-sug">
-              建议保持启用：设置一个密码后，日常启动由系统钥匙串自动解锁，不需要每次输入。
-            </p>
-            <div className="wz-modal-act">
-              <button
-                type="button"
-                className="wz-btn-danger"
-                disabled={countdown > 0}
-                onClick={() => {
-                  setEnable(false);
-                  setConfirmDisable(false);
-                }}
-              >
-                确定取消{countdown > 0 ? `（${countdown}s）` : ""}
-              </button>
-              <button
-                type="button"
-                className="wz-btn-primary"
-                onClick={() => {
-                  setEnable(true);
-                  setConfirmDisable(false);
-                }}
-              >
-                启用密码
-              </button>
-            </div>
+      {/* 关闭加密前的风险确认：迁移到原生 <dialog> Modal，获得 Top Layer、焦点圈禁与 Escape */}
+      <Modal
+        open={confirmDisable}
+        onOpenChange={(v) => { if (!v) setConfirmDisable(false); }}
+        title="确定不设置密码吗？"
+        size="sm"
+        footer={
+          <div className="wz-modal-act">
+            <button
+              type="button"
+              className="wz-btn-danger"
+              disabled={countdown > 0}
+              onClick={() => {
+                setEnable(false);
+                setConfirmDisable(false);
+              }}
+            >
+              确定取消{countdown > 0 ? `（${countdown}s）` : ""}
+            </button>
+            <button
+              type="button"
+              className="wz-btn-primary"
+              onClick={() => {
+                setEnable(true);
+                setConfirmDisable(false);
+              }}
+            >
+              启用密码
+            </button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <p className="wz-modal-lead">
+          关闭后，MS登录 Cookie 与令牌将以<strong>明文</strong>存放在本机数据目录。
+          一旦电脑被他人使用、或数据目录被拷贝/同步，登录态就会<strong>直接泄露</strong>。
+        </p>
+        <p className="wz-modal-sug" style={{ marginBottom: 0 }}>
+          建议保持启用：设置一个密码后，日常启动由系统钥匙串自动解锁，不需要每次输入。
+        </p>
+      </Modal>
 
-      {/* 允许弱密码的风险确认：确认后才真正开启（默认仍推荐强密码） */}
-      {confirmWeak && (
-        <div className="wz-modal-mask" role="dialog" aria-modal="true" aria-label="允许弱密码的风险提示">
-          <div className="wz-modal">
-            <h3>确定允许弱密码吗？</h3>
-            <p className="wz-modal-lead">
-              开启后密码只要求<strong>总长度 ≥6 位且同时包含字母与数字</strong>，
-              不再要求大小写混排、特殊字符，也不再要求强度条达到第 3 段。
-            </p>
-            <p className="wz-modal-lead">
-              代价是<strong>被猜中的门槛明显降低</strong>。这类密码可能几十秒就被穷举出来，
-              而保险库保护的正是你的 MS 登录态 —— 一旦被解开，别人能直接拿去登录你的账户。
-            </p>
-            <p className="wz-modal-sug">
-              如果这台电脑只有你自己用、且磁盘没做全盘加密，弱密码勉强可以接受；
-              否则建议继续用强密码（≥8 位、四类字符齐全）。
-            </p>
-            <div className="wz-modal-act">
-              <button
-                type="button"
-                className="wz-btn-danger"
-                onClick={() => {
-                  void setWeakPassword(true);
-                  setConfirmWeak(false);
-                }}
-              >
-                我了解风险，启用弱密码
-              </button>
-              <button type="button" className="wz-btn-primary" onClick={() => setConfirmWeak(false)}>
-                继续用强密码
-              </button>
-            </div>
+      {/* 允许弱密码的风险确认：迁移到原生 <dialog> Modal */}
+      <Modal
+        open={confirmWeak}
+        onOpenChange={(v) => { if (!v) setConfirmWeak(false); }}
+        title="确定允许弱密码吗？"
+        size="sm"
+        footer={
+          <div className="wz-modal-act">
+            <button
+              type="button"
+              className="wz-btn-danger"
+              onClick={() => {
+                void setWeakPassword(true);
+                setConfirmWeak(false);
+              }}
+            >
+              我了解风险，启用弱密码
+            </button>
+            <button type="button" className="wz-btn-primary" onClick={() => setConfirmWeak(false)}>
+              继续用强密码
+            </button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <p className="wz-modal-lead">
+          开启后密码只要求<strong>总长度 ≥6 位且同时包含字母与数字</strong>，
+          不再要求大小写混排、特殊字符，也不再要求强度条达到第 3 段。
+        </p>
+        <p className="wz-modal-lead">
+          代价是<strong>被猜中的门槛明显降低</strong>。这类密码可能几十秒就被穷举出来，
+          而保险库保护的正是你的 MS 登录态 —— 一旦被解开，别人能直接拿去登录你的账户。
+        </p>
+        <p className="wz-modal-sug" style={{ marginBottom: 0 }}>
+          如果这台电脑只有你自己用、且磁盘没做全盘加密，弱密码勉强可以接受；
+          否则建议继续用强密码（≥8 位、四类字符齐全）。
+        </p>
+      </Modal>
 
       {err && <div className="wz-err">{err}</div>}
 
@@ -880,6 +886,7 @@ function PagePersonalize({
       <button
         type="button"
         className={`wz-opt${liquidGlass ? " on" : ""}`}
+        aria-pressed={liquidGlass}
         onClick={() => onChange({ liquidGlass: !liquidGlass })}
       >
         <span className="wz-opt-main">
@@ -900,6 +907,7 @@ function PagePersonalize({
           <button
             type="button"
             className={`wz-opt${autoLaunch ? " on" : ""}`}
+            aria-pressed={autoLaunch}
             onClick={() => onChange({ autoLaunch: !autoLaunch, launchToTray: autoLaunch ? false : launchToTray })}
           >
             <span className="wz-opt-main">
@@ -916,6 +924,7 @@ function PagePersonalize({
           <button
             type="button"
             className={`wz-opt${launchToTray ? " on" : ""}${autoLaunch ? "" : " off"}`}
+            aria-pressed={launchToTray}
             disabled={!autoLaunch}
             onClick={() => autoLaunch && onChange({ launchToTray: !launchToTray })}
           >
@@ -933,6 +942,7 @@ function PagePersonalize({
           <button
             type="button"
             className={`wz-opt${preventSleep ? " on" : ""}`}
+            aria-pressed={preventSleep}
             onClick={() => onChange({ preventSleep: !preventSleep })}
           >
             <span className="wz-opt-main">
@@ -951,6 +961,7 @@ function PagePersonalize({
             <button
               type="button"
               className={`wz-opt${preventSleepOnlyOnAc ? " on" : ""}${preventSleep ? "" : " off"}`}
+              aria-pressed={preventSleepOnlyOnAc}
               disabled={!preventSleep}
               onClick={() => preventSleep && onChange({ preventSleepOnlyOnAc: !preventSleepOnlyOnAc })}
             >
@@ -1021,11 +1032,12 @@ function PageFingerprint({ onCanProceed }: { onCanProceed: (v: boolean) => void 
   }, []);
 
   useEffect(() => {
-    api.onFingerprintStatus((v) => setSt(v));
+    const offStatus = api.onFingerprintStatus((v) => setSt(v));
     const off = api.onInstallProgress((p) => {
       if (p.stage === "fingerprint" || p.stage === "fingerprint/download") setProgress(p);
     });
     return () => {
+      if (typeof offStatus === "function") offStatus();
       if (off) off();
     };
   }, []);

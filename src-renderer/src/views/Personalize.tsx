@@ -63,10 +63,10 @@ const CRON_EXAMPLES: { expr: string; desc: string }[] = [
   { expr: "0 0 9 * * 1-5", desc: "工作日 09:00:00" },
 ];
 
-/** 外观预设：液态玻璃（半透明面板）/ 不透明（实心面板），均为纯 CSS 热切换 */
+/** 外观预设：液态玻璃（半透明玻璃控件）/ 不透明（Astryx 实心设计系统），均支持热切换 */
 const PRESETS: { key: AppearancePreset; label: string; desc: string }[] = [
-  { key: "normal", label: "液态玻璃", desc: "默认半透明玻璃面板" },
-  { key: "opaque", label: "不透明", desc: "完全实心面板" },
+  { key: "normal", label: "液态玻璃", desc: "半透明玻璃面板与折射控件" },
+  { key: "opaque", label: "不透明（Astryx）", desc: "Astryx 实心设计系统，无液态玻璃控件与渲染开销" },
 ];
 
 const SWATCHES = ["#3b82f6", "#34d399", "#f0b429", "#f85149", "#a855f7", "#ec4899"];
@@ -211,6 +211,7 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
 
   if (!appearance) return null;
 
+  const isOpaque = appearance.preset === "opaque";
   const isRandom = BG_SOURCE_TYPES.includes(appearance.bgType);
   // 主界面壁纸分组（流场不属于这里——它是登录页/向导的 authBg）。
   // 带二级分类的 API 源各自独立成组：被选中时展示壁纸类别（二级分类）。
@@ -315,7 +316,7 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
           <div>
             <div className="block-title">外观预设</div>
             <div className="block-sub">
-              液态玻璃与不透明均为纯 CSS 效果，切换即时生效
+              液态玻璃与不透明（Astryx 实心设计）均支持热切换，切换即时生效
             </div>
           </div>
         </div>
@@ -727,10 +728,12 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
             <div>液态玻璃表面</div>
             <div className="hint">
               边缘折射与色散（配合背景图效果最佳，性能开销略高）
+              {isOpaque ? "（当前为不透明 Astryx 预设，切回「液态玻璃」后生效）" : ""}
             </div>
           </div>
           <GlassSwitch
             checked={appearance.glass}
+            disabled={isOpaque}
             onCheckedChange={(v) => void patchAppearance({ glass: v })}
             aria-label="液态玻璃表面"
           />
@@ -741,10 +744,12 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
             <div>鼠标指针光晕</div>
             <div className="hint">
               光标划过面板时跟随的一大团柔光（独立于玻璃表面，随时可开关）
+              {isOpaque ? "（当前为不透明 Astryx 预设，切回「液态玻璃」后生效）" : ""}
             </div>
           </div>
           <GlassSwitch
             checked={appearance.pointerHalo === true}
+            disabled={isOpaque}
             onCheckedChange={(v) => void patchAppearance({ pointerHalo: v })}
             aria-label="鼠标指针光晕"
           />
@@ -778,13 +783,17 @@ export function Personalize({ bgSrc, onShuffle }: { bgSrc: string; onShuffle?: (
                   而 compat 层把 --panel-opacity 接在
                   `.app-material-card[data-thickness=thin]` 的填充 alpha 上，
                   所有内容卡都走这一条 → 滑块处处生效，没有例外。 */}
-              <div className="hint">调低让背景更透，调高让面板文字更易读</div>
+              <div className="hint">
+                调低让背景更透，调高让面板文字更易读
+                {isOpaque ? "（当前为不透明 Astryx 预设，切回「液态玻璃」后生效）" : ""}
+              </div>
             </div>
             <div className="range-field">
               <CommitSlider
                 min={20}
                 max={100}
                 step={5}
+                disabled={isOpaque}
                 value={opacityDraft ?? Math.round(appearance.opacity * 100)}
                 onValueChange={(v) => {
                   setOpacityDraft(v);

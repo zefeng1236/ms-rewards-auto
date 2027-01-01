@@ -45,13 +45,13 @@ function num(v, def = 0) {
   return Number.isFinite(n) ? n : def;
 }
 
-/** 服务器是否明确给了上限（0 也算「明确」） */
+/** 服务器是否明确给了上限（0 也算「明确」；null 表示未知，不算明确上限） */
 function hasExplicitMax(node) {
   if (!node || typeof node !== "object") return false;
   // rewards.normProgress 已经判过一次，优先信它的结论（避免把 emptyInfo 的 0 当成法定额度）
   if (node.explicitMax === false) return false;
   if (node.explicitMax === true) return true;
-  return node.max !== undefined || node.pointProgressMax !== undefined || node.originalMax !== undefined;
+  return [node.max, node.pointProgressMax, node.originalMax].some((v) => v !== undefined && v !== null);
 }
 
 /**
@@ -69,9 +69,9 @@ function normalizeCounter(node, opts = {}) {
   let max;
   if (!explicit) {
     max = fallbackMax;
-  } else if (node.max !== undefined) {
+  } else if (node.max !== undefined && node.max !== null) {
     max = num(node.max, 0);
-  } else if (node.pointProgressMax !== undefined) {
+  } else if (node.pointProgressMax !== undefined && node.pointProgressMax !== null) {
     max = num(node.pointProgressMax, 0);
   } else {
     max = num(node.originalMax, 0);
@@ -162,7 +162,12 @@ function isQuotaExhausted(quotas) {
   const arr = (Array.isArray(quotas) ? quotas : [quotas]).filter(Boolean);
   if (arr.length === 0) return false;
   const explicit = arr.some((q) => q && q.explicit === true);
-  const totalMax = arr.reduce((s, q) => s + Math.max(0, num(q && q.max, 0)), 0);
+  // normalizeReadQuota 返回的是 maxPoints 而非 max；混合数组必须同时认两者
+  const totalMax = arr.reduce((s, q) => {
+    if (!q) return s;
+    const v = q.max !== undefined && q.max !== null ? q.max : q.maxPoints;
+    return s + Math.max(0, num(v, 0));
+  }, 0);
   return explicit && totalMax === 0;
 }
 

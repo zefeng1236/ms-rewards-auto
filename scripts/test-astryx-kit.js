@@ -138,7 +138,20 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"))
     const dash = fs.readFileSync(path.join(SRC, "views", "Dashboard.tsx"), "utf8");
     const fields = fs.readFileSync(path.join(SRC, "components", "fields.tsx"), "utf8");
     const astryx = fs.readFileSync(path.join(SRC, "components", "astryxKit.tsx"), "utf8");
-    assert.ok(/export const GlassBadge = KitGlassBadge/.test(kit) && /export const GlassSelect = KitGlassSelect/.test(kit) && /export const GlassInput = KitGlassInput/.test(kit));
+    const sliceFn = (name) => {
+      const start = kit.indexOf(`export function ${name}(`);
+      const next = kit.indexOf("\nexport function ", start + 1);
+      return start >= 0 ? kit.slice(start, next >= 0 ? next : undefined) : "";
+    };
+    const badgeFn = sliceFn("GlassBadge");
+    const selectFn = sliceFn("GlassSelect");
+    const inputFn = sliceFn("GlassInput");
+    assert.ok(
+      badgeFn.includes("<AstryxBadge") && badgeFn.includes("<KitGlassBadge") &&
+      selectFn.includes("<AstryxSelector") && selectFn.includes("<KitGlassSelect") &&
+      inputFn.includes("<AstryxOpaqueInput") && inputFn.includes("<KitGlassInput"),
+      "Badge / Select / Input 必须同时保留玻璃模式与不透明 Astryx 分流"
+    );
     assert.ok(/GlassDropdownMenu/.test(kit), "短列表下拉要透传官方 GlassDropdownMenu");
     assert.ok(/<GlassBadge\b/.test(sidebar), "NEW 徽标要换成官方 GlassBadge");
     assert.ok(/GLASS_SELECT_MIN_OPTIONS/.test(fields) && /export function GlassChoiceMenu/.test(fields) && /<GlassSelect\b/.test(fields),
@@ -170,6 +183,55 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"))
     assert.ok(/@layer reset, astryx-base, astryx-theme/.test(
       fs.readFileSync(path.join(ROOT, "node_modules", "@astryxdesign", "core", "src", "reset.css"), "utf8")
     ));
+  });
+
+  await test("⑨ 不透明预设下 AstryxTimeInput 脱离 GlassLayer / data-glass-host", () => {
+    const mockTimeInput = (props) =>
+      React.createElement("div", {
+        "data-probe": "time-input",
+        "data-container": props.containerClassName || "",
+      });
+    const mockGlassLayer = () => React.createElement("canvas", { "data-probe": "glass-layer" });
+    const mockLoad = Module._load;
+    let kit2;
+    let presetCtx;
+    Module._load = function (request, parent, isMain) {
+      if (request === "@astryxdesign/core/ProgressBar") return { ProgressBar };
+      if (request === "@astryxdesign/core/Spinner") return { Spinner };
+      if (request === "@astryxdesign/core/CheckboxInput") return { CheckboxInput: () => null };
+      if (request === "@astryxdesign/core/TimeInput") return { TimeInput: mockTimeInput };
+      if (request === "@astryxdesign/core/utils") return { createISOTimeString: (v) => v };
+      if (request === "./liquid-glass") return { GlassLayer: mockGlassLayer };
+      return mockLoad.call(this, request, parent, isMain);
+    };
+    try {
+      delete require.cache[path.join(SRC, "components", "presetContext.tsx")];
+      delete require.cache[path.join(SRC, "components", "astryxKit.tsx")];
+      presetCtx = require(path.join(SRC, "components", "presetContext.tsx"));
+      kit2 = require(path.join(SRC, "components", "astryxKit.tsx"));
+    } finally {
+      Module._load = mockLoad;
+    }
+    const opaqueHtml = renderToStaticMarkup(
+      React.createElement(
+        presetCtx.OpaquePresetContext.Provider,
+        { value: true },
+        React.createElement(kit2.AstryxTimeInput, { label: "开始时间", value: "09:30", onChange: () => {} })
+      )
+    );
+    assert.ok(opaqueHtml.includes('data-probe="time-input"'), "不透明模式应渲染 Astryx TimeInput");
+    assert.ok(!opaqueHtml.includes("data-glass-host"), "不透明模式不得挂载 data-glass-host");
+    assert.ok(!opaqueHtml.includes('data-probe="glass-layer"'), "不透明模式不得挂载 GlassLayer");
+
+    const glassHtml = renderToStaticMarkup(
+      React.createElement(
+        presetCtx.OpaquePresetContext.Provider,
+        { value: false },
+        React.createElement(kit2.AstryxTimeInput, { label: "开始时间", value: "09:30", onChange: () => {} })
+      )
+    );
+    assert.ok(glassHtml.includes("data-glass-host"), "液态玻璃模式应保留 data-glass-host");
+    assert.ok(glassHtml.includes('data-probe="glass-layer"'), "液态玻璃模式应保留 GlassLayer");
   });
 
   console.log(lines.join("\n"));

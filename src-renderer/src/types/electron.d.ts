@@ -301,15 +301,15 @@ export interface ElectronApi {
   onUpdateDownloadProgress(cb: (v: UpdateDownloadProgress) => void): () => void;
 
   // ---- 主进程推送 ----
-  onRunning(cb: (v: boolean) => void): void;
-  onLog(cb: (line: string) => void): void;
-  onAccounts(cb: (list: Account[]) => void): void;
-  onAppearance(cb: (v: Appearance) => void): void;
+  onRunning(cb: (v: boolean) => void): () => void;
+  onLog(cb: (line: string) => void): () => void;
+  onAccounts(cb: (list: Account[]) => void): () => void;
+  onAppearance(cb: (v: Appearance) => void): () => void;
   /** 壁纸下载进度推送：{ loaded, total, pct } 或 { done: true }；返回退订函数 */
   onBgProgress(cb: (v: BgProgress) => void): () => void;
-  onChromiumStatus(cb: (v: ChromiumStatus) => void): void;
+  onChromiumStatus(cb: (v: ChromiumStatus) => void): () => void;
   /** 环境拟真浏览器安装/卸载后的状态推送 */
-  onFingerprintStatus(cb: (v: FingerprintStatus) => void): void;
+  onFingerprintStatus(cb: (v: FingerprintStatus) => void): () => void;
   /** Chromium 自动安装进度：{ stage, message?, pct?, speed?, eta?, loaded?, total? }；返回退订函数 */
   onInstallProgress(cb: (v: InstallProgress) => void): () => void;
   /** 每账号运行态变更；返回退订函数 */

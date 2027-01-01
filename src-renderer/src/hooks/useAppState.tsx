@@ -16,6 +16,7 @@ import type {
   AccountRunStatusMap,
   Appearance,
   AppConfig,
+  CheckAppUpdateResult,
   ChromiumStatus,
   HitokotoPosition,
   OverviewStats,
@@ -55,6 +56,9 @@ interface AppStateValue {
   logs: string[];
   running: boolean;
   chromium: ChromiumStatus | null;
+  /** 启动或手动检查更新后共享的可用更新信息（同步侧栏 NEW 徽标） */
+  updateInfo: CheckAppUpdateResult | null;
+  setUpdateInfo: (info: CheckAppUpdateResult | null) => void;
   /** 每账号运行态：running 转圈 / waiting 排队 / warning 橙感叹号 / error 红错误；空闲无键 */
   runStatus: AccountRunStatusMap;
   /** 取某账号运行态，空闲返回 null（不显示任何标记） */
@@ -92,6 +96,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [running, setRunning] = useState(false);
   const [runStatus, setRunStatus] = useState<AccountRunStatusMap>({});
   const [chromium, setChromium] = useState<ChromiumStatus | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<CheckAppUpdateResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [logOpen, setLogOpenState] = useState(
     () => localStorage.getItem("msr-log-open") === "1"
@@ -252,30 +257,34 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // ---- 主进程推送订阅 ----
   useEffect(() => {
-    api.onAccounts((list) => {
-      setAccounts(list || []);
-      // 账户数据变了，概览统计也要跟着更新
-      api.overview().then((ov) => setStats(ov.stats || null)).catch(() => {});
-    });
-    api.onAppearance((v) => setAppearance(v));
-    api.onRunning((v) => setRunning(!!v));
-    api.onChromiumStatus((v) => setChromium(v));
-    api.onLog((line) => {
-      logBuffer.current.push(line);
-    });
-    // 每账号运行态：running/waiting/warning/error/idle 单条增量更新
-    const offStatus = api.onAccountStatus((v) => {
-      if (!v || v.id == null) return;
-      const id = String(v.id);
-      setRunStatus((prev) => {
-        const next = { ...prev };
-        if (v.status === "idle") delete next[id];
-        else next[id] = { status: v.status, reason: v.reason || "", at: Date.now() };
-        return next;
-      });
-    });
+    const offs = [
+      api.onAccounts((list) => {
+        setAccounts(list || []);
+        // 账户数据变了，概览统计也要跟着更新
+        api.overview().then((ov) => setStats(ov.stats || null)).catch(() => {});
+      }),
+      api.onAppearance((v) => setAppearance(v)),
+      api.onRunning((v) => setRunning(!!v)),
+      api.onChromiumStatus((v) => setChromium(v)),
+      api.onLog((line) => {
+        logBuffer.current.push(line);
+      }),
+      // 每账号运行态：running/waiting/warning/error/idle 单条增量更新
+      api.onAccountStatus((v) => {
+        if (!v || v.id == null) return;
+        const id = String(v.id);
+        setRunStatus((prev) => {
+          const next = { ...prev };
+          if (v.status === "idle") delete next[id];
+          else next[id] = { status: v.status, reason: v.reason || "", at: Date.now() };
+          return next;
+        });
+      }),
+    ];
     return () => {
-      if (typeof offStatus === "function") offStatus();
+      for (const off of offs) {
+        if (typeof off === "function") off();
+      }
     };
   }, []);
 
@@ -304,6 +313,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       logs,
       running,
       chromium,
+      updateInfo,
+      setUpdateInfo,
       runStatus,
       getAccountStatus,
       loading,
@@ -326,6 +337,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       logs,
       running,
       chromium,
+      updateInfo,
+      setUpdateInfo,
       runStatus,
       getAccountStatus,
       loading,

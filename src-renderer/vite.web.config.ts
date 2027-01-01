@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: here,
   base: "/",
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
+    alias: [{ find: /^@\//, replacement: resolve(here, "src") + "/" }],
+  },
   build: {
     outDir: resolve(here, "../src/web/dist"),
     // 产物目录在 root 之外，必须显式允许清空，否则每次构建都会堆历史 hash 文件
