@@ -3,6 +3,7 @@ const fs = require("fs");
 const sp = require("./storage-path");
 const vault = require("./vault");
 const logger = require("./logger");
+const sessionHygiene = require("./session-hygiene");
 
 // 存储根（打包环境指向 userData/storage，见 storage-path.js）
 const ROOT = sp.storageRoot;
@@ -194,7 +195,8 @@ function createState(dir) {
   function setCookies(cookies) {
     load();
     if (!canPersistSecrets()) return;
-    cache.cookies = cookies || [];
+    const pruned = sessionHygiene.pruneCookies(cookies || [], { keepOwnOnly: true });
+    cache.cookies = pruned.cookies;
     save();
   }
 

@@ -11144,6 +11144,67 @@ checkTrue(
   );
 }
 
+/* ============ GitHub 加速下载优化回归守卫 ============ */
+{
+  const gaAriaSrc = fs.readFileSync(path.join(ROOT, "src", "aria2-downloader.js"), "utf8");
+  const gaHostsSrc = fs.readFileSync(path.join(ROOT, "src", "fast-hosts.js"), "utf8");
+  const gaUpdSrc = fs.readFileSync(path.join(ROOT, "src", "app-update.js"), "utf8");
+  const gaFpSrc = fs.readFileSync(path.join(ROOT, "src", "fingerprint-browser.js"), "utf8");
+  const gaPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  checkTrue(
+    "GitHub 加速下载优化：多源 aria2 + 低速 32K + fast-hosts 多源 + 吞吐排序 + 并发竞速探测",
+    /function buildAria2Args\(/.test(gaAriaSrc) &&
+      /--no-conf=true/.test(gaAriaSrc) &&
+      /--connect-timeout=/.test(gaAriaSrc) &&
+      /DEFAULT_LOWEST_SPEED = "32K"/.test(gaAriaSrc) &&
+      !/--lowest-speed-limit=1K/.test(gaAriaSrc) &&
+      /--expected-length=/.test(gaAriaSrc) &&
+      /--disable-ipv6=true/.test(gaAriaSrc) &&
+      /HOSTS_JSON_SOURCES/.test(gaHostsSrc) &&
+      /raw\.hellogithub\.com\/hosts\.json/.test(gaHostsSrc) &&
+      /function isValidPublicIpv4\(/.test(gaHostsSrc) &&
+      /async function probeDownloadMirrors\(/.test(gaUpdSrc) &&
+      /STALL_MIN_BPS\s*=\s*32 \* 1024/.test(gaUpdSrc) &&
+      /require\("\.\/fast-hosts"\)/.test(gaUpdSrc) &&
+      /function scoreMirror\(/.test(gaFpSrc) &&
+      gaFpSrc.includes("edgeone.gh-proxy.org") &&
+      gaFpSrc.includes("hk.gh-proxy.org") &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-github-accel.js")) &&
+      gaPkg.scripts["test:github-accel"] === "node scripts/test-github-accel.js",
+    "任一加速关键环节缺失将导致部分地区弱网下重现卡慢/单源挂死/优选 IP 静默失效"
+  );
+}
+
+/* ============ MRS 借鉴五项增强回归守卫 ============ */
+{
+  const mhSession = fs.readFileSync(path.join(ROOT, "src", "session-hygiene.js"), "utf8");
+  const mhMedia = fs.readFileSync(path.join(ROOT, "src", "media-blocker.js"), "utf8");
+  const mhDiag = fs.readFileSync(path.join(ROOT, "src", "error-diagnostic.js"), "utf8");
+  const mhRisk = fs.readFileSync(path.join(ROOT, "src", "risk-signals.js"), "utf8");
+  const mhHuman = fs.readFileSync(path.join(ROOT, "src", "humanize.js"), "utf8");
+  const mhNext = fs.readFileSync(path.join(ROOT, "src", "rewards-next.js"), "utf8");
+  const mhActs = fs.readFileSync(path.join(ROOT, "src", "rewards-activities.js"), "utf8");
+  const mhPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  checkTrue(
+    "MRS 借鉴五项增强：会话卫生 + 隐性风控 + 媒体拦截 + 拟人化/诊断脱敏 + 新版活动扩展",
+    /function filterStorageState\(/.test(mhSession) &&
+      /function pruneCookies\(/.test(mhSession) &&
+      /function isAuthenticationPage\(/.test(mhMedia) &&
+      /function attachMediaBlocker\(/.test(mhMedia) &&
+      /function redactDiagnosticHtml\(/.test(mhDiag) &&
+      /function saveUnknownLoginDiagnostic\(/.test(mhDiag) &&
+      /function detectImplicitBotLimit\(/.test(mhRisk) &&
+      /function evaluateAccountRisk\(/.test(mhRisk) &&
+      /function weekdaySearchRatio\(/.test(mhHuman) &&
+      /function parseSearchPerk\(/.test(mhNext) &&
+      /function parseBonusPoints\(/.test(mhNext) &&
+      /function resolveActionId\(/.test(mhActs) &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-mrs-enhancements.js")) &&
+      mhPkg.scripts["test:mrs-enhancements"] === "node scripts/test-mrs-enhancements.js",
+    "任一增强模块或离线回归脚本缺失将导致新能力回退或脱敏失效"
+  );
+}
+
 /* ============ 汇总 ============ */
 console.log(`\n${"=".repeat(46)}`);
 console.log(`结果: ${pass} 通过 / ${fail} 失败`);

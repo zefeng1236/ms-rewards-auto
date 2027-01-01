@@ -378,6 +378,28 @@ export function SettingsForm({
   const desktopWindowStart = normalizeHHMM(value.desktopTask?.activeWindow?.start || "09:00");
   const desktopWindowEnd = normalizeHHMM(value.desktopTask?.activeWindow?.end || "23:00");
 
+  // 风控、拟人化节流、浏览器省流、诊断与新版活动（均做防御兜底以兼容旧配置文件）
+  const humanizeEnabled = value.humanize?.enabled === true;
+  const quietHours = Array.isArray(value.humanize?.quietHours) ? value.humanize.quietHours : [];
+  const ALL_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  const setQuietHour = (i: number, p: { start?: string; end?: string }) =>
+    onChange({
+      humanize: {
+        quietHours: quietHours.map((r, idx) => (idx === i ? { ...r, ...p } : r)),
+      },
+    } as DeepPartial<AppConfig>);
+  const addQuietHour = () =>
+    onChange({
+      humanize: {
+        quietHours: [...quietHours, { days: ALL_DAYS, start: "00:00", end: "07:00" }],
+      },
+    } as DeepPartial<AppConfig>);
+  const delQuietHour = (i: number) =>
+    onChange({
+      humanize: { quietHours: quietHours.filter((_, idx) => idx !== i) },
+    } as DeepPartial<AppConfig>);
+  const actAutoExecute = value.activities?.autoExecute === true;
+
   return (
     <div className="settings-form">
       <Section title="任务开关">
@@ -856,6 +878,111 @@ export function SettingsForm({
           </div>
         </Section>
       )}
+
+      <Section title="风控、拟人化与增强设置" desc="省流拦截、隐性风控保护、拟人化节流、新版活动与登录诊断">
+        <div className="form-grid">
+          <SwitchField
+            label="登录后拦截图片与媒体"
+            hint="自动放行微软登录与验证码页，登录后拦截图片/媒体资源以节省流量并加快加载"
+            checked={value.browser?.blockMedia === true}
+            onChange={(v) => onChange({ browser: { blockMedia: v } } as DeepPartial<AppConfig>)}
+          />
+          <SwitchField
+            label="异常登录现场诊断包"
+            hint="遇未知登录页或授权超时时，自动保存脱敏 HTML 与截图至 storage/diagnostics/（默认关闭）"
+            checked={value.diagnostics?.errorCapture === true}
+            onChange={(v) => onChange({ diagnostics: { errorCapture: v } } as DeepPartial<AppConfig>)}
+          />
+          <SwitchField
+            label="隐性 Bot 风控自动暂停"
+            hint="同时命中 rbs=1、评分更新且活动配额坍缩为 0 时提前暂停本轮，降低账号受限风险"
+            checked={value.humanize?.pauseOnImplicitRisk !== false}
+            onChange={(v) => onChange({ humanize: { pauseOnImplicitRisk: v } } as DeepPartial<AppConfig>)}
+          />
+          <SwitchField
+            label="启用拟人化节流"
+            hint="开启后启用按账号今日去重、按星期动态搜索比例与静默时段控制"
+            checked={humanizeEnabled}
+            onChange={(v) => onChange({ humanize: { enabled: v } } as DeepPartial<AppConfig>)}
+          />
+        </div>
+
+        {humanizeEnabled && (
+          <div style={{ marginTop: 10 }}>
+            <div className="form-grid">
+              <SwitchField
+                label="同账号今日完成后跳过重复运行"
+                hint="按账号独立记录，不会影响其他未完成账号"
+                checked={value.humanize?.skipWhenCompletedToday !== false}
+                onChange={(v) => onChange({ humanize: { skipWhenCompletedToday: v } } as DeepPartial<AppConfig>)}
+              />
+              <SwitchField
+                label="按星期动态波动搜索比例"
+                hint="工作日 85%–100%、周末 70%–95%，避免每天机械搜满"
+                checked={value.humanize?.weekdayRatio !== false}
+                onChange={(v) => onChange({ humanize: { weekdayRatio: v } } as DeepPartial<AppConfig>)}
+              />
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <div className="hint" style={{ marginBottom: 8 }}>
+                静默时段（命中时不触发自动运行，支持跨零点如 23:00–07:00）
+              </div>
+              {quietHours.map((r, i) => (
+                <div className="win-row" key={i}>
+                  <TimeField value={normalizeHHMM(r.start)} onChange={(v) => setQuietHour(i, { start: normalizeHHMM(v) })} />
+                  <TimeField value={normalizeHHMM(r.end)} onChange={(v) => setQuietHour(i, { end: normalizeHHMM(v) })} />
+                  <GlassButton variant="destructive" controlSize="small" onClick={() => delQuietHour(i)}>
+                    删除
+                  </GlassButton>
+                </div>
+              ))}
+              <div style={{ marginTop: 8 }}>
+                <GlassButton variant="plain" controlSize="small" onClick={addQuietHour}>
+                  ＋ 添加静默时段
+                </GlassButton>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <SwitchField
+            label="自动执行新版活动"
+            badge="实验性功能"
+            hint="默认仅只读盘点；开启后经 6 道账号安全闸门执行（每轮最多 1 项、20 小时单活动冷却、10 分钟账号冷却）"
+            checked={actAutoExecute}
+            onChange={(v) => onChange({ activities: { autoExecute: v } } as DeepPartial<AppConfig>)}
+          />
+        </div>
+        {actAutoExecute && (
+          <div className="form-grid" style={{ marginTop: 8 }}>
+            <SwitchField
+              label="自动开启连击保护"
+              hint="仅在未开启、符合资格且有剩余保护天数时触发"
+              checked={value.activities?.ensureStreakProtection !== false}
+              onChange={(v) => onChange({ activities: { ensureStreakProtection: v } } as DeepPartial<AppConfig>)}
+            />
+            <SwitchField
+              label="自动激活搜索倍率加成"
+              hint="识别 2x / 3x 搜索倍率活动并自动激活"
+              checked={value.activities?.activateSearchPerk !== false}
+              onChange={(v) => onChange({ activities: { activateSearchPerk: v } } as DeepPartial<AppConfig>)}
+            />
+            <SwitchField
+              label="自动领取奖励积分"
+              hint="自动领取非兑换类 bonus 奖励积分"
+              checked={value.activities?.claimBonusPoints !== false}
+              onChange={(v) => onChange({ activities: { claimBonusPoints: v } } as DeepPartial<AppConfig>)}
+            />
+            <SwitchField
+              label="视觉搜索活动"
+              hint="包含每日视觉搜索任务"
+              checked={value.activities?.visualSearch !== false}
+              onChange={(v) => onChange({ activities: { visualSearch: v } } as DeepPartial<AppConfig>)}
+            />
+          </div>
+        )}
+      </Section>
 
       <Section
         title="推送通知"

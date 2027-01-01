@@ -8,6 +8,9 @@ const globalConfig = require("./global-config");
 const fpBrowser = require("./fingerprint-browser");
 const cancel = require("./cancel");
 const netEgress = require("./net-egress");
+const sessionHygiene = require("./session-hygiene");
+const mediaBlocker = require("./media-blocker");
+const errorDiagnostic = require("./error-diagnostic");
 const { execFile } = require("node:child_process");
 
 const ROOT = path.join(__dirname, "..");
@@ -415,6 +418,20 @@ async function openContext(ctx, headless, opts) {
     logger.warn(`注入去自动化补丁失败（不影响主流程）: ${e.message}`);
   }
 
+  // 登录后媒体/图片拦截（默认关）：认证页自动豁免，登录交互期间先挂起避免影响验证码
+  const browserCfg =
+    ((ctx && ctx.config && typeof ctx.config.get === "function" ? ctx.config.get().browser : null) || {});
+  if (browserCfg.blockMedia === true) {
+    try {
+      await mediaBlocker.attachMediaBlocker(context, {
+        enabled: true,
+        suspended: Boolean(opts && opts.isLogin),
+      });
+    } catch (e) {
+      logger.warn(`挂载媒体拦截器失败（不影响主流程）: ${e.message}`);
+    }
+  }
+
   const cookies = (opts && opts.cookies) || [];
   if (cookies.length) {
     const safe = sanitizeCookies(cookies);
@@ -469,6 +486,9 @@ function sanitizeCookies(cookies) {
   for (const c of cookies || []) {
     if (!c || !c.name || c.value === undefined) continue;
     if (!c.domain && !c.url) continue;
+    if (sessionHygiene.isExpiredCookie(c)) continue;
+    const host = sessionHygiene.cookieHost(c);
+    if (host && !sessionHygiene.isOwnDomain(host)) continue;
     const o = { name: c.name, value: String(c.value), path: c.path || "/" };
     if (c.domain) o.domain = c.domain;
     else o.url = c.url;
@@ -696,7 +716,12 @@ async function syncCookies(ctx) {
     try {
       html = await page.content();
     } catch {}
-    let cookies = await context.cookies();
+    const rawCookies = await context.cookies();
+    const pruned = sessionHygiene.pruneCookies(rawCookies, { keepOwnOnly: true });
+    let cookies = pruned.cookies;
+    if (pruned.removedExpired || pruned.removedForeign) {
+      logger.info(`会话卫生：已清理过期 Cookie ${pruned.removedExpired} 个 / 外站 Cookie ${pruned.removedForeign} 个`);
+    }
     let loggedIn = checkLoggedIn(url, cookies, html);
 
     // MSA 在线但 Bing 侧没有 _U：仅访问首页不会触发 SSO，显式补一次静默登录。
@@ -901,9 +926,12 @@ async function waitForRewardsSession(page, context) {
 }
 
 async function loginInteractive(ctx) {
-  // 登录是一次全新授权，不需要注入旧 Cookie
-  const handle = await openContext(ctx, false);
+  // 登录是一次全新授权，不需要注入旧 Cookie；isLogin=true 确保登录期间放行验证码/图片
+  const handle = await openContext(ctx, false, { isLogin: true });
   const { context } = handle;
+  const diagEnabled = Boolean(
+    ctx && ctx.config && typeof ctx.config.get === "function" && ctx.config.get().diagnostics?.errorCapture === true
+  );
   try {
     const pages = context.pages();
     const page = pages[0] || (await context.newPage());
@@ -949,9 +977,24 @@ async function loginInteractive(ctx) {
     }
 
     if (!code) {
+      if (diagEnabled) {
+        try {
+          const diag = await errorDiagnostic.saveUnknownLoginDiagnostic(page, {
+            accountId: ctx && ctx.id,
+            stage: "oauth-timeout",
+            enabled: true,
+          });
+          if (diag.saved) logger.info(`已保存登录诊断包（已脱敏）: ${diag.dir}`);
+        } catch (e) {
+          logger.warn(`保存登录诊断包失败: ${e.message}`);
+        }
+      }
       logger.warn("未在浏览器中捕获到授权码（可能超时或未完成登录）。");
       return { code: null, loggedIn: false };
     }
+
+    // 授权码已拿到，恢复媒体拦截（若用户已开启 browser.blockMedia）
+    mediaBlocker.resumeMediaBlocking(context);
 
     // 登录成功后，依次访问 bing.com 与 rewards.bing.com 完成 SSO 并同步 Cookie。
     // 必须先过一次 bing.com：授权页所在的 login.live.com 域拿不到 bing 的 _U 票据，
@@ -960,6 +1003,18 @@ async function loginInteractive(ctx) {
     // 因此关闭浏览器前必须确认认证 Cookie / Rewards 页面特征已抓到，没抓齐就继续等一会儿。
     const session = await waitForRewardsSession(page, context);
     const { url, cookies, html, loggedIn } = session;
+    if (!loggedIn && diagEnabled) {
+      try {
+        const diag = await errorDiagnostic.saveUnknownLoginDiagnostic(page, {
+          accountId: ctx && ctx.id,
+          stage: "session-timeout",
+          enabled: true,
+        });
+        if (diag.saved) logger.info(`已保存会话诊断包（已脱敏）: ${diag.dir}`);
+      } catch (e) {
+        logger.warn(`保存会话诊断包失败: ${e.message}`);
+      }
+    }
     ctx.state.setCookies(cookies);
     const hit = cookies.filter((c) => AUTH_COOKIE_NAMES.includes(c.name)).map((c) => c.name);
     logger.info(

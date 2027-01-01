@@ -2551,6 +2551,7 @@ function registerIpc() {
         engine: dlCfg.engine || "aria2",
         connections: Number(dlCfg.aria2Connections) || 8,
         expectedSha256: trustedSha,
+        preferredMirror: globalConfig.get()?.browser?.fingerprint?.mirror,
         signal: updateDownloadController.signal,
         onProgress: (p) => {
           updateDownloadSnapshot = updateDownloadState.reduceUpdateDownloadState(updateDownloadSnapshot, { type: "progress", progress: p });

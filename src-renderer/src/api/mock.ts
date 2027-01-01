@@ -76,8 +76,25 @@ const DEFAULT_CONFIG: AppConfig = {
     items: [{ name: "积分目标", scope: "balance", target: 300, rewardName: "", showDashboard: true }],
   },
   browser: {
+    blockMedia: false,
     // mirror / engine 默认值必须与 src/config.js / src/global-config.js 一致（selfcheck 有跨文件守卫）
     fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "cdn.gh-proxy.org" },
+  },
+  // 拟人化节流与隐性风控保护 —— 必须与 config.js / global-config.js / types 逐字段对齐
+  humanize: {
+    enabled: false,
+    skipWhenCompletedToday: true,
+    weekdayRatio: true,
+    pauseOnImplicitRisk: true,
+    quietHours: [],
+  },
+  diagnostics: { errorCapture: false },
+  activities: {
+    autoExecute: false,
+    ensureStreakProtection: true,
+    activateSearchPerk: true,
+    claimBonusPoints: true,
+    visualSearch: true,
   },
   // 网络出口（2026-12-15）—— 必须与 config.js / global-config.js / types 逐字段对齐
   network: { proxyMode: "auto", proxyUrl: "", tunAware: true },

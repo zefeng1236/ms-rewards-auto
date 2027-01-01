@@ -204,6 +204,8 @@ const DEFAULTS = {
   // 没下载 / 没启用时自动回落到 Playwright 自带 Chromium，行为与以前完全一致。
   // ⚠️ 必须与 global-config.js 的 GLOBAL_DEFAULTS.browser 逐字段对齐。
   browser: {
+    // 登录后拦截图片/媒体资源（自动放行微软登录与验证码页），默认关闭
+    blockMedia: false,
     fingerprint: {
       enable: true,    // 启用环境拟真浏览器（未安装则自动回落普通 Chromium；默认开启，首次运行自动下载）
       // 取消普通浏览器兜底（2026-11-04 用户定义语义）：
@@ -224,6 +226,29 @@ const DEFAULTS = {
       platform: "windows", // 声明给网站的操作系统：windows | macos | linux（Docker 里避免暴露 Linux）
       mirror: "cdn.gh-proxy.org", // 下载镜像源：默认 cdn.gh-proxy.org；auto 测速 / ip-direct 优选 IP / direct 系统 DNS
     },
+  },
+  /**
+   * 拟人化节流与隐性风控保护（默认关闭拟人化节流，隐性风控交叉暂停默认开启）。
+   * ⚠️ 四处对齐（config.js / global-config.js / types/index.ts / api/mock.ts）。
+   */
+  humanize: {
+    enabled: false,
+    skipWhenCompletedToday: true,
+    weekdayRatio: true,
+    pauseOnImplicitRisk: true,
+    quietHours: [],
+  },
+  /** 异常登录页脱敏诊断包（默认关闭，开启后写入 storage/diagnostics/） */
+  diagnostics: {
+    errorCapture: false,
+  },
+  /** 新版 Rewards 活动增强（默认仅只读盘点；autoExecute 需显式开启且仍经 6 道安全闸门） */
+  activities: {
+    autoExecute: false,
+    ensureStreakProtection: true,
+    activateSearchPerk: true,
+    claimBonusPoints: true,
+    visualSearch: true,
   },
   /**
    * 网络出口（2026-12-15，参考 yetone/magpie 的 netproxy / netguard 判据）。

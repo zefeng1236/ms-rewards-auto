@@ -2193,6 +2193,16 @@ async function taskSearch(ctx) {
       logger.success(`🔍搜索任务已完成！（PC:${pcPro}/${pcMax}${mMax ? ` Mobile:${mPro}/${mMax}` : ""}）`);
       return { status: "skip", searched: 0, progress: searchProgressSnapshot(state) };
     }
+    // 拟人化按星期动态搜索比例（默认关；force 模式忽略以保证一轮完成承诺）
+    if (!ctx.force && cfg.humanize && cfg.humanize.enabled === true && cfg.humanize.weekdayRatio !== false) {
+      const dayRatio = humanize.weekdaySearchRatio(cfg.humanize, Date.now());
+      const effectivePcMax = humanize.applyDailySearchRatio(pcMax, dayRatio, dailyQuota.POINTS_PER_SEARCH);
+      if (pcPro >= effectivePcMax && mPro >= mMax) {
+        state.setTaskDone("search", state.getDateNum());
+        logger.log("🔍", `拟人化策略：今日搜索已达星期动态目标（${pcPro}/${effectivePcMax}，比例 ${Math.round(dayRatio * 100)}%），提前收工`);
+        return { status: "skip", searched: 0, progress: searchProgressSnapshot(state) };
+      }
+    }
   }
 
   // 本轮计划次数：

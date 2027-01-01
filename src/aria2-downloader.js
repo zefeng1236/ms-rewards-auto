@@ -29,6 +29,11 @@ const { spawn } = require("child_process");
 
 const DEFAULT_CONNECTIONS = 8;
 const MAX_CONNECTIONS = 16;
+const DEFAULT_CONNECT_TIMEOUT = 12;
+const DEFAULT_TIMEOUT = 20;
+const DEFAULT_LOWEST_SPEED = "32K";
+const DEFAULT_MAX_TRIES = 3;
+const DEFAULT_RETRY_WAIT = 1;
 const SHA256_RE = /^[a-fA-F0-9]{64}$/;
 
 /** aria2 常见退出码 → 人话（弱网下报错必须能看懂，别只甩一个数字） */
@@ -185,30 +190,162 @@ function clampConnections(value) {
 }
 
 /**
- * 用 aria2-next 下载单个文件。
+ * 规范化并去重下载 URI 列表（保留先后顺序）。
+ * 支持同时传 url（单个）与 urls（多个镜像源）。
+ */
+function normalizeUrls(url, urls) {
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    const s = String(raw == null ? "" : raw).trim();
+    if (!/^https?:\/\//i.test(s) || seen.has(s)) return;
+    seen.add(s);
+    out.push(s);
+  };
+  if (Array.isArray(urls)) {
+    for (const u of urls) push(u);
+  }
+  push(url);
+  return out;
+}
+
+/**
+ * 组装 aria2-next 启动参数（纯函数，便于离线测试与守卫校验）。
+ *
+ * 多源模式下：
+ *   - 使用位置参数传入多个镜像 URI，aria2-next 会在 5xx / 连接失败 / 低于
+ *     --lowest-speed-limit 时自动切换到下一个源且不丢已下分片；
+ *   - 单源 max-connection-per-server 适当收敛（如 8 连接 → 每源 6），兼顾多源并发
+ *     与单活源带宽；
+ *   - 打开 --no-conf=true 屏蔽宿主全局 aria2.conf 限速或异常配置；
+ *   - 传 --expected-length=<total> 自动拒收错误长度或错误页响应。
+ */
+function buildAria2Args({
+  dir,
+  out,
+  urls,
+  connections = DEFAULT_CONNECTIONS,
+  expectedSha256 = "",
+  total = 0,
+  lowestSpeedLimit = DEFAULT_LOWEST_SPEED,
+  connectTimeout = DEFAULT_CONNECT_TIMEOUT,
+  timeout = DEFAULT_TIMEOUT,
+  maxTries,
+  retryWait = DEFAULT_RETRY_WAIT,
+  disableIpv6 = false,
+} = {}) {
+  const uriList = normalizeUrls(null, urls);
+  const n = clampConnections(connections);
+  const maxPerServer = uriList.length > 1
+    ? (n <= 1 ? 1 : Math.max(2, Math.min(n, Math.ceil(n * 0.75))))
+    : n;
+  const effConnectTimeout = Math.max(1, Math.round(Number(connectTimeout) || DEFAULT_CONNECT_TIMEOUT));
+  const effTimeout = Math.max(1, Math.round(Number(timeout) || DEFAULT_TIMEOUT));
+  const effMaxTries = Math.max(
+    1,
+    Math.round(Number(maxTries) || (uriList.length > 1 ? 2 : DEFAULT_MAX_TRIES))
+  );
+  const effRetryWait = retryWait === undefined || retryWait === null
+    ? DEFAULT_RETRY_WAIT
+    : Math.max(0, Math.round(Number(retryWait)));
+
+  const args = [
+    "--no-conf=true",
+    `--dir=${dir}`,
+    `--out=${out}`,
+    "--allow-overwrite=true",
+    "--auto-file-renaming=false",
+    "--continue=true",
+    "--file-allocation=none",
+    `--max-connection-per-server=${maxPerServer}`,
+    `--split=${n}`,
+    "--min-split-size=1M",
+    `--connect-timeout=${effConnectTimeout}`,
+    `--timeout=${effTimeout}`,
+    `--max-tries=${effMaxTries}`,
+    `--retry-wait=${effRetryWait}`,
+    "--max-file-not-found=2",
+  ];
+
+  if (lowestSpeedLimit === 0 || String(lowestSpeedLimit).trim() === "0") {
+    args.push("--lowest-speed-limit=0");
+  } else {
+    args.push(`--lowest-speed-limit=${String(lowestSpeedLimit || DEFAULT_LOWEST_SPEED).trim()}`);
+  }
+
+  args.push(
+    "--check-integrity=true",
+    "--console-log-level=warn",
+    "--show-console-readout=false",
+    "--summary-interval=1",
+    "--download-result=hide",
+    "--human-readable=true"
+  );
+
+  const expectedTotal = Number(total);
+  if (expectedTotal > 0 && Number.isFinite(expectedTotal)) {
+    args.push(`--expected-length=${Math.round(expectedTotal)}`);
+  }
+
+  // 所有目标都指向 v6.gh-proxy.org 时不得禁用 IPv6，否则会直接断掉唯一出口
+  const allV6Only = uriList.length > 0 && uriList.every((u) => {
+    try {
+      return new URL(u).hostname.toLowerCase() === "v6.gh-proxy.org";
+    } catch {
+      return false;
+    }
+  });
+  if (disableIpv6 && !allV6Only) {
+    args.push("--disable-ipv6=true");
+  }
+
+  // 只把合法哈希交给 aria2 做传输校验；来源可信仍由调用方的验签负责
+  const checksum = String(expectedSha256 || "").toLowerCase();
+  if (SHA256_RE.test(checksum)) args.push(`--checksum=sha-256=${checksum}`);
+  args.push(...uriList);
+  return args;
+}
+
+/**
+ * 用 aria2-next 下载单个文件（支持多镜像 URI 自动故障转移与并发拉取）。
  *
  * @param {object}   o
- * @param {string}   o.url              完整下载 URL（含镜像前缀）
- * @param {string}   o.destFile         最终落盘路径
- * @param {AbortSignal} [o.signal]      取消信号
- * @param {Function} [o.onProgress]     进度回调 { loaded,total,pct,speed,connections }
- * @param {number}   [o.connections]    每服务器连接数（默认 8，用户定）
- * @param {string}   [o.expectedSha256] 传输层 checksum；必须是 64 位 hex
- * @param {number}   [o.total]          已知总字节数（进度兜底用）
+ * @param {string}   [o.url]              完整下载 URL（含镜像前缀）
+ * @param {string[]} [o.urls]             多个等价镜像 URL（优先顺序传入）
+ * @param {string}   o.destFile           最终落盘路径
+ * @param {AbortSignal} [o.signal]        取消信号
+ * @param {Function} [o.onProgress]       进度回调 { loaded,total,pct,speed,connections }
+ * @param {number}   [o.connections]      每服务器连接数（默认 8，用户定）
+ * @param {string}   [o.expectedSha256]   传输层 checksum；必须是 64 位 hex
+ * @param {number}   [o.total]            已知总字节数（用于 --expected-length 与进度兜底）
+ * @param {string|number} [o.lowestSpeedLimit] 低速重试阈值（默认 "32K"）
+ * @param {number}   [o.connectTimeout]   连接超时秒数（默认 12）
+ * @param {number}   [o.timeout]          无数据超时秒数（默认 20）
+ * @param {number}   [o.maxTries]         连续失败次数上限
+ * @param {number}   [o.retryWait]        重试等待秒数
+ * @param {boolean}  [o.disableIpv6]      是否禁用 IPv6（缺省自动读取 net-egress TUN 判定）
  * @returns {Promise<{ok:boolean, canceled?:boolean, fallback?:boolean, error?:string, path?:string, bytes?:number, sha256?:string}>}
  */
 async function downloadWithAria2({
   url,
+  urls,
   destFile,
   signal,
   onProgress,
   connections = DEFAULT_CONNECTIONS,
   expectedSha256 = "",
   total = 0,
+  lowestSpeedLimit = DEFAULT_LOWEST_SPEED,
+  connectTimeout = DEFAULT_CONNECT_TIMEOUT,
+  timeout = DEFAULT_TIMEOUT,
+  maxTries,
+  retryWait = DEFAULT_RETRY_WAIT,
+  disableIpv6,
 } = {}) {
   const info = await getAria2Info();
   if (!info.ok) return { ok: false, fallback: true, error: info.error };
-  if (!url || !destFile) return { ok: false, error: "缺少下载地址或目标路径" };
+  const uriList = normalizeUrls(url, urls);
+  if (!uriList.length || !destFile) return { ok: false, error: "缺少下载地址或目标路径" };
   if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };
 
   const dir = path.dirname(destFile);
@@ -219,32 +356,29 @@ async function downloadWithAria2({
     return { ok: false, fallback: true, error: `下载目录不可写：${e.message}` };
   }
 
+  let preferV4 = false;
+  if (disableIpv6 === undefined) {
+    try {
+      const rt = require("./net-egress").runtimeRequestOptions();
+      preferV4 = !!(rt && rt.tun && rt.tun.preferIPv4);
+    } catch {}
+  }
   const n = clampConnections(connections);
-  const args = [
-    `--dir=${dir}`,
-    `--out=${out}`,
-    "--allow-overwrite=true",
-    "--auto-file-renaming=false",
-    "--continue=true",
-    "--file-allocation=none",
-    `--max-connection-per-server=${n}`,
-    `--split=${n}`,
-    "--min-split-size=1M",
-    "--max-tries=5",
-    "--retry-wait=2",
-    "--timeout=60",
-    "--lowest-speed-limit=1K",
-    "--check-integrity=true",
-    "--console-log-level=warn",
-    "--show-console-readout=false",
-    "--summary-interval=1",
-    "--download-result=hide",
-    "--human-readable=true",
-  ];
-  // 只把合法哈希交给 aria2 做传输校验；来源可信仍由调用方的验签负责
+  const args = buildAria2Args({
+    dir,
+    out,
+    urls: uriList,
+    connections: n,
+    expectedSha256,
+    total,
+    lowestSpeedLimit,
+    connectTimeout,
+    timeout,
+    maxTries,
+    retryWait,
+    disableIpv6: disableIpv6 !== undefined ? !!disableIpv6 : preferV4,
+  });
   const checksum = String(expectedSha256 || "").toLowerCase();
-  if (SHA256_RE.test(checksum)) args.push(`--checksum=sha-256=${checksum}`);
-  args.push(url);
 
   let child;
   try {
@@ -411,9 +545,14 @@ module.exports = {
   getAria2Info,
   resetAria2Info,
   downloadWithAria2,
+  normalizeUrls,
+  buildAria2Args,
   cleanEnv,
   parseProgressLine,
   parseSize,
   resourceDir,
   DEFAULT_CONNECTIONS,
+  DEFAULT_CONNECT_TIMEOUT,
+  DEFAULT_TIMEOUT,
+  DEFAULT_LOWEST_SPEED,
 };

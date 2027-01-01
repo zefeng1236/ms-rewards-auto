@@ -12,9 +12,78 @@
 "use strict";
 
 const BOT_WARNING = "Fraud_UserWarning_BotScore_UX";
+const IMPLICIT_BOT_WARNING = "Implicit_BotScore_CollapsedActivities";
 const KNOWN_WARNINGS = [BOT_WARNING, "Fraud_UserWarning_BotScore", "Fraud_UserWarning"];
 const SCORE_KEYS = ["serpbotscore", "serpBotScore", "SerpBotScore"];
 const SCORE_UPDATED_KEYS = ["serpbotscore_upd", "serpBotScore_upd", "SerpBotScore_upd"];
+
+function getAttrCI(attrs, target) {
+  if (!attrs || typeof attrs !== "object") return undefined;
+  const low = String(target).toLowerCase();
+  for (const k of Object.keys(attrs)) {
+    if (k.toLowerCase() === low) return attrs[k];
+  }
+  return undefined;
+}
+
+function sumCounterMax(counters) {
+  if (!Array.isArray(counters) || !counters.length) return null;
+  return counters.reduce(
+    (sum, c) => sum + Math.max(0, Number(c && (c.pointProgressMax ?? c.max ?? c.originalMax)) || 0),
+    0
+  );
+}
+
+/**
+ * 隐性 Bot 风控交叉判定（参考 FlyoutDashboard 信号模型）：
+ * 仅当「画像标记齐备（rbs=1 + SerpBotScore_upd + AdsBotScore_upd）」
+ * 与「活动配额坍缩（ActivityAndQuizMax=0 且 dailyPointMax === pcSearchMax）」
+ * 两个条件同时成立时才判 likelyLimited=true，避免单凭某个标记误伤正常账号。
+ */
+function detectImplicitBotLimit(payload) {
+  const empty = {
+    likelyLimited: false,
+    hasBotProfileMarkers: false,
+    hasCollapsedActivities: false,
+    pcSearchMax: null,
+    activityAndQuizMax: null,
+    dailyPointMax: null,
+  };
+  if (!payload || typeof payload !== "object") return empty;
+  const attrs =
+    (payload.userInfo && payload.userInfo.profile && payload.userInfo.profile.attributes) ||
+    (payload.profile && payload.profile.attributes) ||
+    (payload.dashboard && payload.dashboard.userProfile && payload.dashboard.userProfile.attributes) ||
+    null;
+  const counters =
+    (payload.flyoutResult && payload.flyoutResult.userStatus && payload.flyoutResult.userStatus.counters) ||
+    (payload.dashboard && payload.dashboard.userStatus && payload.dashboard.userStatus.counters) ||
+    (payload.userStatus && payload.userStatus.counters) ||
+    null;
+
+  const hasBotProfileMarkers =
+    String(getAttrCI(attrs, "rbs") ?? "").trim() === "1" &&
+    Boolean(getAttrCI(attrs, "SerpBotScore_upd")) &&
+    Boolean(getAttrCI(attrs, "AdsBotScore_upd"));
+
+  const pcSearchMax = counters ? sumCounterMax(counters.PCSearch ?? counters.pcSearch) : null;
+  const activityAndQuizMax = counters ? sumCounterMax(counters.ActivityAndQuiz ?? counters.activityAndQuiz) : null;
+  const dailyPointMax = counters ? sumCounterMax(counters.DailyPoint ?? counters.dailyPoint) : null;
+  const hasCollapsedActivities =
+    activityAndQuizMax === 0 &&
+    pcSearchMax !== null &&
+    dailyPointMax !== null &&
+    dailyPointMax === pcSearchMax;
+
+  return {
+    likelyLimited: hasBotProfileMarkers && hasCollapsedActivities,
+    hasBotProfileMarkers,
+    hasCollapsedActivities,
+    pcSearchMax,
+    activityAndQuizMax,
+    dailyPointMax,
+  };
+}
 
 /** 从任意嵌套对象里收集警告名（只认常见的 warnings 容器，避免全量深挖） */
 function collectWarningNames(value, out = new Set(), depth = 0) {
@@ -84,13 +153,26 @@ function parseRiskSignals(input) {
     if (m) { scoreUpdated = m[1]; break; }
   }
 
+  const implicit = detectImplicitBotLimit(data);
+  const textHasProfileMarkers =
+    /"rbs"\s*:\s*"?1"?/i.test(text) &&
+    /"SerpBotScore_upd"\s*:/i.test(text) &&
+    /"AdsBotScore_upd"\s*:/i.test(text);
   const list = [...warnings];
   return {
     warnings: list,
     botScore: score,
     scoreUpdated,
     limited: list.some((w) => KNOWN_WARNINGS.includes(w)),
-    observed: list.length > 0 || score != null || scoreUpdated != null,
+    implicitLimited: implicit.likelyLimited,
+    implicitDetail: implicit,
+    observed:
+      list.length > 0 ||
+      score != null ||
+      scoreUpdated != null ||
+      implicit.hasBotProfileMarkers ||
+      implicit.likelyLimited ||
+      textHasProfileMarkers,
   };
 }
 
@@ -110,9 +192,32 @@ function shouldPauseAccount(signals, opts = {}) {
   };
 }
 
+/**
+ * 综合风控评估：显式警告优先；可选叠加隐性 Bot 交叉判定（默认开启）。
+ */
+function evaluateAccountRisk(signals, opts = {}) {
+  const explicit = shouldPauseAccount(signals, opts);
+  if (explicit.pause) return { ...explicit, kind: "explicit" };
+  const s = signals || {};
+  if (s.implicitLimited && opts.pauseOnImplicit !== false) {
+    return {
+      pause: true,
+      kind: "implicit",
+      warnings: [IMPLICIT_BOT_WARNING],
+      reason:
+        "检测到隐性 Bot 风控信号（rbs=1 + 评分更新 + 活动配额坍缩为 0），已提前暂停本轮任务；" +
+        "请先在浏览器里人工正常使用该账号，待活动额度恢复后再继续自动运行。",
+    };
+  }
+  return { pause: false, kind: "none", reason: "", warnings: [] };
+}
+
 module.exports = {
   BOT_WARNING,
+  IMPLICIT_BOT_WARNING,
   KNOWN_WARNINGS,
   parseRiskSignals,
+  detectImplicitBotLimit,
   shouldPauseAccount,
+  evaluateAccountRisk,
 };

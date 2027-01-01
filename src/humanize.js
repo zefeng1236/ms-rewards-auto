@@ -107,7 +107,36 @@ function randomArticleLimit(range, rand = Math.random, fallback = 10) {
   return min + Math.floor(rand() * (max - min + 1));
 }
 
+const DEFAULT_WEEKDAY_RATIOS = Object.freeze({
+  monday: { min: 0.85, max: 1.0 },
+  tuesday: { min: 0.85, max: 1.0 },
+  wednesday: { min: 0.85, max: 1.0 },
+  thursday: { min: 0.85, max: 1.0 },
+  friday: { min: 0.85, max: 1.0 },
+  saturday: { min: 0.7, max: 0.95 },
+  sunday: { min: 0.7, max: 0.95 },
+});
+
+/** 按星期动态抽取当天搜索目标比例（工作日 85%–100%，周末 70%–95%） */
+function weekdaySearchRatio(cfg, nowMs = Date.now(), rand = Math.random) {
+  const dayKey = DAY_KEYS[new Date(nowMs).getDay()] || "monday";
+  const custom = cfg && cfg.weekdayRatios && cfg.weekdayRatios[dayKey];
+  const range = custom || DEFAULT_WEEKDAY_RATIOS[dayKey] || { min: 0.85, max: 1.0 };
+  return randomRatio(range, rand);
+}
+
+/** 把比例折算为按单次分值取整的有效每日上限（不超过 maxPoints，不低于单次分值） */
+function applyDailySearchRatio(maxPoints, ratio, pointsPerSearch = 3) {
+  const max = Math.max(0, Number(maxPoints) || 0);
+  const unit = Math.max(1, Number(pointsPerSearch) || 3);
+  if (max < unit) return max;
+  const clamped = Math.min(1, Math.max(0.5, Number.isFinite(Number(ratio)) ? Number(ratio) : 1));
+  const scaled = Math.floor((max * clamped) / unit) * unit;
+  return Math.min(max, Math.max(unit, scaled));
+}
+
 module.exports = {
+  DEFAULT_WEEKDAY_RATIOS,
   todayKey,
   accountKey,
   stateFile,
@@ -117,4 +146,6 @@ module.exports = {
   quietWaitMs,
   randomRatio,
   randomArticleLimit,
+  weekdaySearchRatio,
+  applyDailySearchRatio,
 };

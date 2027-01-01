@@ -2,6 +2,27 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
+## 0.19.1
+
+发布日期：2027-01-01 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.1.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.1`（`latest` 同步推送）。
+
+本版聚焦弱网地区 GitHub 加速下载提速，并落地会话卫生、隐性 Bot 风控交叉判定、认证页豁免媒体拦截、拟人化节流/脱敏诊断包与新版 Rewards 活动增强。
+
+### GitHub 加速下载优化
+
+- **`aria2-next` 多源并发与快速切换**：新增 `normalizeUrls` / `buildAria2Args`，支持位置参数传入多镜像 URI 自动故障转移与并发拉取；低速重试下限由 `1K` 提升至 `32K`（避免涓流久等），连接/无数据超时收敛至 `12s` / `20s`，并接入 `--no-conf=true`、`--expected-length`、`--max-file-not-found=2` 与 TUN IPv4 适配（仅选 `v6.gh-proxy.org` 时自动豁免）。
+- **修复 `fast-hosts.js` 上游失效**：主数据源切至实测可用的 `raw.hellogithub.com/hosts.json`（保留 `hosts.gitcdn.top` 回退），并新增 `isValidPublicIpv4` 过滤环回/内网/fake-ip 段。
+- **吞吐加权测速与节点扩充**：指纹浏览器与应用更新同步扩充官方节点 `edgeone.gh-proxy.org` 与 `hk.gh-proxy.org`；测速由纯 RTT 升级为 64KB Range 微吞吐加权排序（`scoreMirror`），避免低延迟但严重限速的边缘节点误排首位。
+- **更新链全链路升级**：`fetchJsonWithMirror` 改为分波次并发竞速并支持 `api.github.com` 优选 IP 兜底；新增 `probeDownloadMirrors`、`STALL_MIN_BPS` 低速滑动窗口熔断（保断点）、`4K` 慢网宽容重试与主进程 `preferredMirror` 透传；新增离线回归 `scripts/test-github-accel.js`。
+
+### 风控、会话卫生、省流拦截、拟人化与新版活动增强
+
+- **会话卫生（`src/session-hygiene.js`）**：按微软自有域白名单清洗外站 Cookie 与 `storageState` 外站 `origins`，自动清理过期 Cookie（保留会话 Cookie），接入 `state.js` 与 `browser.js`。
+- **隐性 Bot 风控交叉判定（`src/risk-signals.js`）**：新增 `detectImplicitBotLimit` / `evaluateAccountRisk`，仅在 `rbs=1` + `SerpBotScore_upd` + `AdsBotScore_upd` 与活动配额坍缩（`ActivityAndQuizMax=0` 且 `dailyPointMax === pcSearchMax`）同时成立时提前暂停，避免误伤正常账号。
+- **媒体/图片拦截（`src/media-blocker.js`）**：默认关闭；开启后自动放行微软登录、验证与授权页，仅在登录后非认证页拦截 `image` / `media` 节省流量与加载时间。
+- **拟人化节流与脱敏登录诊断（`src/humanize.js` / `src/error-diagnostic.js`）**：支持按星期动态搜索比例（工作日 85%–100%、周末 70%–95%）、静默时段与按账号今日完成去重；可选开启异常登录现场诊断包，强制剥离 URL 参数并脱敏密码、Token 与邮箱，自动滚动清理。
+- **新版活动扩展与设置页入口**：`rewards-next.js` / `rewards-activities.js` 新增搜索倍率加成（`searchPerk`）、奖励积分领取（`bonusPoints`）及具名 action 回退链，默认仍保持只读盘点，开启自动执行后仍受 6 道 `account-safety.js` 闸门约束；四处配置对齐并在设置页新增「风控、拟人化与增强设置」区块；新增离线回归 `scripts/test-mrs-enhancements.js`。
+
 ## 0.19.0
 
 发布日期：2027-01-01 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.0.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.0`（`latest` 同步推送）。

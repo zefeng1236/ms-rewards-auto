@@ -27,6 +27,13 @@ export interface ScheduleWindow {
   end: string; //   "HH:mm"
 }
 
+/** 拟人化静默时段规则（命中时不触发自动运行） */
+export interface QuietHourRule {
+  days: string[];
+  start: string; // "HH:mm"
+  end: string; //   "HH:mm"
+}
+
 export interface GoalItem {
   name: string;
   scope: "balance";
@@ -265,6 +272,8 @@ export interface AppConfig {
   };
   /** 浏览器（登录授权 / 领取奖品要走真实页面） */
   browser: {
+    /** 登录后拦截图片与媒体资源（自动放行登录/验证码页），默认关闭 */
+    blockMedia?: boolean;
     /**
      * 环境拟真浏览器（可选增强，需在设置页单独下载约 181MB）。
      * 未启用或未安装时自动回落普通 Chromium。
@@ -296,6 +305,26 @@ export interface AppConfig {
       /** 下载镜像源：auto=按顺序尝试全部，也可指定单个节点或 direct 直连 GitHub */
       mirror: string;
     };
+  };
+  /** 拟人化节流与隐性风控保护（默认关闭节流，隐性风控暂停默认开启） */
+  humanize?: {
+    enabled: boolean;
+    skipWhenCompletedToday: boolean;
+    weekdayRatio: boolean;
+    pauseOnImplicitRisk: boolean;
+    quietHours: QuietHourRule[];
+  };
+  /** 异常登录现场诊断包（脱敏保存 HTML + 截图，默认关闭） */
+  diagnostics?: {
+    errorCapture: boolean;
+  };
+  /** 新版 Rewards 活动增强（默认仅只读盘点；开启 autoExecute 后仍受 6 道安全闸门约束） */
+  activities?: {
+    autoExecute: boolean;
+    ensureStreakProtection: boolean;
+    activateSearchPerk: boolean;
+    claimBonusPoints: boolean;
+    visualSearch: boolean;
   };
   /** 软件本体更新（0.14.5 起） */
   update: {

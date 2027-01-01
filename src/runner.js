@@ -5,6 +5,8 @@ const logger = require("./logger");
 const notify = require("./notify");
 const rewards = require("./rewards");
 const riskSignals = require("./risk-signals");
+const humanize = require("./humanize");
+const sp = require("./storage-path");
 const nextActivities = require("./rewards-activities");
 const desktopCircuit = require("./desktop-circuit");
 const desktopRuntime = require("./desktop-runtime");
@@ -431,6 +433,28 @@ async function runOnce(ctxRaw, opts = {}) {
   state.get().lastRunDate = state.getDateNum();
   state.save();
 
+  // 拟人化静默时段与当天去重（按账号独立账本，仅在显式开启时生效）
+  if (!opts.force && cfg.humanize && cfg.humanize.enabled === true) {
+    const qWait = humanize.quietWaitMs(cfg.humanize.quietHours, Date.now());
+    if (qWait > 0) {
+      result.ok = true;
+      result.skipped = true;
+      result.reason = `处于静默时段，约 ${Math.ceil(qWait / 60000)} 分钟后恢复`;
+      logger.info(`账户「${ctx.name}」${result.reason}`);
+      return result;
+    }
+    if (
+      cfg.humanize.skipWhenCompletedToday !== false &&
+      humanize.shouldSkipRunToday({ dir: sp.resolve("humanize"), accountId: ctx.id, enabled: true })
+    ) {
+      result.ok = true;
+      result.skipped = true;
+      result.reason = "拟人化策略：今日已完成过任务，跳过重复运行";
+      logger.info(`账户「${ctx.name}」${result.reason}`);
+      return result;
+    }
+  }
+
   // 1. 区域检查
   const env = await rewards.mainlandCheck(ctx);
   if (!env.ok) {
@@ -493,6 +517,18 @@ async function runOnce(ctxRaw, opts = {}) {
       await notify.sendText(ctx, "⚠️ 账号风控提醒", verdict.reason).catch(() => {});
       return result;
     }
+    const implicitVerdict = riskSignals.evaluateAccountRisk(snap && snap.risk, {
+      pauseOnImplicit: !(cfg.humanize && cfg.humanize.pauseOnImplicitRisk === false),
+    });
+    if (implicitVerdict.pause) {
+      result.ok = false;
+      result.reason = implicitVerdict.reason;
+      state.get().lastResult = implicitVerdict.reason;
+      state.save();
+      logger.warn(`账户「${ctx.name}」${implicitVerdict.reason}`);
+      await notify.sendText(ctx, "⚠️ 账号隐性风控提醒", implicitVerdict.reason).catch(() => {});
+      return result;
+    }
     if (snap && snap.risk && snap.risk.observed) {
       logger.info(`风控观测: 警告=${snap.risk.warnings.join(",") || "无"} | 机器人评分=${snap.risk.botScore ?? "未知"}`);
     }
@@ -505,7 +541,25 @@ async function runOnce(ctxRaw, opts = {}) {
   // 默认**只读**：拉一次 /api/getuserinfo，列出 punchcard / 连胜保护 / 视觉搜索等待办，
   // 不向账号发任何 POST。写操作会真实动积分，必须显式传 runNextActivities:true。
   try {
+    if (opts.runNextActivities === undefined && cfg.activities && cfg.activities.autoExecute === true) {
+      opts = { ...opts, runNextActivities: true };
+    }
     const nr = await nextActivities.runActivities(ctx, { dryRun: opts.runNextActivities !== true });
+    if (nr.ok && nr.implicitLimited) {
+      const impV = riskSignals.evaluateAccountRisk(
+        { warnings: nr.warnings || [], botScore: nr.botScore, implicitLimited: nr.implicitLimited },
+        { pauseOnImplicit: !(cfg.humanize && cfg.humanize.pauseOnImplicitRisk === false) }
+      );
+      if (impV.pause) {
+        result.ok = false;
+        result.reason = impV.reason;
+        state.get().lastResult = impV.reason;
+        state.save();
+        logger.warn(`账户「${ctx.name}」${impV.reason}`);
+        await notify.sendText(ctx, "⚠️ 账号隐性风控提醒", impV.reason).catch(() => {});
+        return result;
+      }
+    }
     if (nr.ok) {
       logger.info(
         `活动盘点(${nr.dryRun ? "只读" : "执行"}): 待办 ${nr.pending.length} 项 [${nextActivities.summarizePending(nr.pending)}]` +
@@ -868,6 +922,9 @@ async function runOnce(ctxRaw, opts = {}) {
   result.dayDone = dayEval.done;
   result.pending = dayEval.pending;
   if (dayEval.done) {
+    try {
+      humanize.markRunSucceeded({ dir: sp.resolve("humanize"), accountId: ctx.id });
+    } catch {}
     if (state.markDayComplete()) {
       logger.success(`账户「${ctx.name}」今日全部任务已完成，自动循环将在明日恢复`);
       /**
@@ -1142,6 +1199,20 @@ function shouldRunNow(ctx, now = new Date()) {
 
   // 跨天先清账，否则昨天的「今日已完成」标记会一直挡着
   state.resetIfNewDay();
+
+  // 拟人化静默时段与按账号今日完成去重（显式开启时生效）
+  if (cfg.humanize && cfg.humanize.enabled === true) {
+    const qWait = humanize.quietWaitMs(cfg.humanize.quietHours, now.getTime());
+    if (qWait > 0) {
+      return { run: false, reason: `当前处于静默时段，约 ${Math.ceil(qWait / 60000)} 分钟后恢复` };
+    }
+    if (
+      cfg.humanize.skipWhenCompletedToday !== false &&
+      humanize.shouldSkipRunToday({ dir: sp.resolve("humanize"), accountId: ctx.id, nowMs: now.getTime(), enabled: true })
+    ) {
+      return { run: false, reason: "拟人化策略：今日已完成过任务，跳过重复运行" };
+    }
+  }
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
 

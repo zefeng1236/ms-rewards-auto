@@ -180,6 +180,8 @@ const MIRROR_PREFIXES = [
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",
   "https://cdn.gh-proxy.org/",
+  "https://edgeone.gh-proxy.org/",
+  "https://hk.gh-proxy.org/",
   "https://gh-proxy.org/",
   "https://axisnow.gh-proxy.org/",
   "https://v6.gh-proxy.org/",
@@ -199,6 +201,8 @@ const MIRROR_KEYS = {
   "cdn.gh-proxy.org": "https://cdn.gh-proxy.org/",
   "gh-proxy.com": "https://gh-proxy.com/",
   "v4.gh-proxy.org": "https://v4.gh-proxy.org/",
+  "edgeone.gh-proxy.org": "https://edgeone.gh-proxy.org/",
+  "hk.gh-proxy.org": "https://hk.gh-proxy.org/",
   "gh-proxy.org": "https://gh-proxy.org/",
   "axisnow.gh-proxy.org": "https://axisnow.gh-proxy.org/",
   "v6.gh-proxy.org": "https://v6.gh-proxy.org/",
@@ -225,6 +229,8 @@ const MIRROR_OPTIONS = [
   { value: "cdn.gh-proxy.org", label: "cdn.gh-proxy.org（Fastly）" },
   { value: "gh-proxy.com", label: "gh-proxy.com" },
   { value: "v4.gh-proxy.org", label: "v4.gh-proxy.org（官方推荐）" },
+  { value: "edgeone.gh-proxy.org", label: "edgeone.gh-proxy.org（EdgeOne）" },
+  { value: "hk.gh-proxy.org", label: "hk.gh-proxy.org（香港节点）" },
   { value: "gh-proxy.org", label: "gh-proxy.org" },
   { value: "axisnow.gh-proxy.org", label: "axisnow.gh-proxy.org" },
   { value: "v6.gh-proxy.org", label: "v6.gh-proxy.org（IPv6 线路）" },
@@ -256,7 +262,33 @@ const DEFAULT_MIRROR = "cdn.gh-proxy.org";
  *
  * 结果缓存 2 分钟：status() 会被面板/向导/侧栏多处调用，不能每次都打一圈网络。
  */
-let latencyCache = { at: 0, map: {} };
+/**
+ * 镜像节点综合评分（越小越快）：
+ * 仅按 HEAD RTT 容易把「延迟低但严重限速」的边缘节点排到首位；
+ * 这里折算成「获取一个 512KB 分片的等效耗时（ms）」= TTFB + 512KB / 实测吞吐。
+ * 只有 HEAD 延迟无吞吐样本时额外加 15000ms 惩罚，确保测到真吞吐的节点优先。
+ */
+function scoreMirror(ms, bps) {
+  if (ms == null) return Number.MAX_SAFE_INTEGER;
+  const speed = Number(bps) || 0;
+  if (speed > 0) {
+    return ms + Math.round(((512 * 1024) / Math.max(1024, speed)) * 1000);
+  }
+  return ms + 15000;
+}
+
+let latencyCache = { at: 0, map: {}, bps: {} };
+
+/** 清空测速缓存（测试用） */
+function resetMirrorCache() {
+  latencyCache = { at: 0, map: {}, bps: {} };
+}
+
+/**
+ * 并发探测各镜像节点的 TTFB（ms）与微吞吐（B/s）。
+ * 返回形状保持 { [key]: latencyMs | null }，兼容所有既有调用方；
+ * 吞吐样本同步保存在 latencyCache.bps 供 mirrorsByLatency 综合排序。
+ */
 async function mirrorLatency() {
   if (Date.now() - latencyCache.at < 2 * 60 * 1000) return latencyCache.map;
   const probeUrl = releaseUrl();
@@ -267,19 +299,51 @@ async function mirrorLatency() {
       const t0 = Date.now();
       try {
         const res = await fetch(prefix + probeUrl, {
-          method: "HEAD",
+          method: "GET",
+          headers: { Range: "bytes=0-65535" },
           redirect: "follow",
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(4500),
         });
-        if (!res.ok) return [key, null];
-        return [key, Date.now() - t0];
+        if (res.status === 405 || res.status === 501) {
+          const headRes = await fetch(prefix + probeUrl, {
+            method: "HEAD",
+            redirect: "follow",
+            signal: AbortSignal.timeout(4000),
+          });
+          if (!headRes.ok) return [key, null, 0];
+          return [key, Date.now() - t0, 0];
+        }
+        const ctype = String(res.headers.get("content-type") || "").toLowerCase();
+        if ((!res.ok && res.status !== 206) || ctype.includes("text/html")) {
+          try { if (res.body) await res.body.cancel(); } catch {}
+          return [key, null, 0];
+        }
+        const ttfb = Date.now() - t0;
+        let got = 0;
+        if (res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          while (got < 65536) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            got += value.length;
+          }
+          try { await reader.cancel(); } catch {}
+        }
+        const totalMs = Math.max(1, Date.now() - t0);
+        const bps = got >= 8192 ? Math.round((got / totalMs) * 1000) : 0;
+        return [key, ttfb, bps];
       } catch {
-        return [key, null];
+        return [key, null, 0];
       }
     })
   );
-  const map = Object.fromEntries(entries);
-  latencyCache = { at: Date.now(), map };
+  const map = {};
+  const bpsMap = {};
+  for (const [key, ms, bps] of entries) {
+    map[key] = ms;
+    bpsMap[key] = bps;
+  }
+  latencyCache = { at: Date.now(), map, bps: bpsMap };
   return map;
 }
 
@@ -303,14 +367,10 @@ const PREFIX_TO_KEY = Object.fromEntries(
 );
 
 /**
- * 按实测延迟升序排出的完整镜像链。
+ * 按实测吞吐与延迟综合升序排出的完整镜像链。
  *
- * 「自动」不再是「按写死的顺序挨个试」，而是先探一圈延迟、最快的排最前。
- * 每个用户的运营商和地域都不一样（有人直连 GitHub 反而最快），写死的顺序
- * 只对写下它的那一刻那台机器成立；实测则永远贴合当下这台机器。
- *
- * 注意返回的是**完整链**而不只是最快的那一个：最快的节点也可能在下载中途
- * 挂掉，排好序的链天然就是回落顺序，不用再写一套失败重试。
+ * 「自动」不再是「按写死的顺序挨个试」，也不再只看 HEAD 延迟，
+ * 而是按 512KB 分片等效耗时（scoreMirror）把真正快且稳的节点排最前。
  * 探测不到的一律排到末尾（保留原顺序），全部超时时等价于旧的固定顺序。
  */
 async function mirrorsByLatency() {
@@ -321,8 +381,10 @@ async function mirrorsByLatency() {
     lat = {};
   }
   const rank = (prefix) => {
-    const ms = lat[PREFIX_TO_KEY[prefix]];
-    return ms == null ? Number.MAX_SAFE_INTEGER : ms;
+    const key = PREFIX_TO_KEY[prefix];
+    const ms = lat[key];
+    const bps = (latencyCache.bps && latencyCache.bps[key]) || 0;
+    return scoreMirror(ms, bps);
   };
   // Array.prototype.sort 在 V8 是稳定排序 → 同分（含都测不到）保持原顺序
   return MIRROR_PREFIXES.slice().sort((a, b) => rank(a) - rank(b));
@@ -1002,29 +1064,45 @@ async function probeTotal(rawUrl, version, mirror) {
     return 0;
   };
 
-  // ② Releases API：拿 size + 官方 sha256 digest。
+  // ② Releases API：拿 size + 官方 sha256 digest（前 3 节点并发竞速，其余顺延）。
   // ⚠ 必须**独立于 HEAD 结果无条件尝试** —— 早期写法是「HEAD 成功就提前 return」，
-  // 结果 digest 永远是 null，完整性校验形同虚设（实测踩到：本地镜像 HEAD 通了，
-  // sha256 全是 null）。长度可以优先用 HEAD，哈希只能来自 API。
+  // 结果 digest 永远是 null，完整性校验形同虚设。
   const apiMeta = async () => {
     const asset = assetName(version, CURRENT_ENGINE);
     if (!asset) return { total: 0, sha256: null };
     const cur = ENGINES[CURRENT_ENGINE];
     const api = `https://api.github.com/repos/${cur.repo}/releases/tags/${cur.tag(version || cur.version)}`;
-    for (const prefix of mirrors) {
+    const extractMeta = async (prefix, reqSignal) => {
       const preferred = prefix === IP_DIRECT_FALLBACK || mirror === IP_DIRECT;
       const res = await probeFetch(preferred ? api : prefix + api, {
         headers: { Accept: "application/vnd.github+json" },
-        signal: AbortSignal.timeout(10000),
+        signal: reqSignal || AbortSignal.timeout(10000),
       }, preferred);
-      if (!res || !res.ok) continue;
+      if (!res || !res.ok) throw new Error("api probe failed");
       const j = await res.json();
       const hit = (j.assets || []).find((x) => x.name === asset);
-      if (hit && hit.size > 0) {
-        // digest 形如 "sha256:9ef3f4…"，剥掉算法前缀只留十六进制
-        const m = typeof hit.digest === "string" ? hit.digest.match(/^sha256:([0-9a-f]{64})$/i) : null;
-        return { total: hit.size, sha256: m ? m[1].toLowerCase() : null };
+      if (!hit || !(hit.size > 0)) throw new Error("asset missing");
+      // digest 形如 "sha256:9ef3f4…"，剥掉算法前缀只留十六进制
+      const m = typeof hit.digest === "string" ? hit.digest.match(/^sha256:([0-9a-f]{64})$/i) : null;
+      return { total: hit.size, sha256: m ? m[1].toLowerCase() : null };
+    };
+    const fastWave = mirrors.slice(0, 3);
+    if (fastWave.length > 0) {
+      const waveAcs = fastWave.map(() => new AbortController());
+      const timers = waveAcs.map((ac) => setTimeout(() => ac.abort(), 8000));
+      try {
+        return await Promise.any(fastWave.map((p, idx) => extractMeta(p, waveAcs[idx].signal)));
+      } catch {
+        /* 首波均失败 → 顺延试剩余源 */
+      } finally {
+        timers.forEach((t) => clearTimeout(t));
+        waveAcs.forEach((ac) => { try { ac.abort(); } catch {} });
       }
+    }
+    for (const prefix of mirrors.slice(3)) {
+      try {
+        return await extractMeta(prefix, AbortSignal.timeout(10000));
+      } catch {}
     }
     return { total: 0, sha256: null };
   };
@@ -1321,10 +1399,9 @@ function listParts(dest) {
  * 续传就没法可靠判断。独立文件让「完成」这件事变成一个原子事实：
  * 文件大小等于分片长度 = 这片好了。
  */
-async function downloadSegment(url, file, start, end, onBytes, signal, ip) {
+async function downloadSegment(url, file, start, end, onBytes, signal, ip, segMinBps) {
   throwIfAborted(signal);
   const ac = new AbortController();
-  let timer = null;
   const onAbort = () => {
     try {
       ac.abort();
@@ -1359,6 +1436,9 @@ async function downloadSegment(url, file, start, end, onBytes, signal, ip) {
   const ws = fs.createWriteStream(file);
   const reader = res.body.getReader();
   let got = 0;
+  let winStart = Date.now();
+  let winBytes = 0;
+  const minBps = Number(segMinBps) > 0 ? Number(segMinBps) : Math.max(4096, Math.floor(STALL_MIN_BPS / 8));
   try {
     for (;;) {
       throwIfAborted(signal);
@@ -1382,6 +1462,20 @@ async function downloadSegment(url, file, start, end, onBytes, signal, ip) {
       if (!ws.write(buf)) await once(ws, "drain");
       got += buf.length;
       if (onBytes) onBytes(buf.length);
+      // 单分片低速熔断：避免 1 个慢分片拖死其余已完成的分片
+      const nowWin = Date.now();
+      if (nowWin - winStart >= STALL_WINDOW_MS) {
+        const bps = (got - winBytes) / ((nowWin - winStart) / 1000);
+        if (bps < minBps) {
+          const err = new Error(
+            `分片 ${start}-${end} 速度过低（${fmtSize(Math.round(bps))}/s），触发换源续传`
+          );
+          err.stall = true;
+          throw err;
+        }
+        winStart = nowWin;
+        winBytes = got;
+      }
     }
     ws.end();
     await once(ws, "close");
@@ -1489,6 +1583,7 @@ async function downloadParallel(rawUrl, prefix, dest, total, onProgress, signal,
     else signal.addEventListener("abort", onOuterAbort, { once: true });
   }
 
+  const segMinBps = Math.max(4096, Math.floor(STALL_MIN_BPS / Math.max(1, n)));
   try {
     await Promise.all(
       segs.map(async (s) => {
@@ -1496,7 +1591,7 @@ async function downloadParallel(rawUrl, prefix, dest, total, onProgress, signal,
         await downloadSegment(url, s.file, s.start, s.end, (n2) => {
           s.got += n2;
           emit(false);
-        }, roundAc.signal, ip);
+        }, roundAc.signal, ip, segMinBps);
         emit(false);
       })
     );
@@ -1623,8 +1718,120 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
   }
 
   let lastErr = null;
-  // 两轮：第一轮允许续传（省带宽）；一轮下来全挂过就清掉分片从头再来一次，
-  // 排除「分片不可信 / 连接僵死」这类只在续传路径上出现的问题。
+  let activeMirrors = mirrors.slice();
+  const clearAriaFiles = () => {
+    // aria2 多连接会先写高偏移，文件体积可能已等于总长但中间有空洞。
+    // 留给 Node.js 的 Range 续传或下一组多源会拼出坏文件，必须整体清掉。
+    for (const f of [dest, dest + ".aria2"]) {
+      try {
+        fs.rmSync(f, { force: true });
+      } catch {}
+    }
+  };
+  const makeAriaProgress = (label) => (p) => {
+    if (!onProgress) return;
+    onProgress({
+      ...p,
+      stage: "fingerprint/download",
+      mirror: label,
+      message: `aria2-next ${p.connections} 连接  ${fmtSize(p.loaded)} / ${fmtSize(p.total || total)}` +
+        (p.speed ? `  ${fmtSize(p.speed)}/s` : ""),
+    });
+  };
+  const verifyDownloadedAsset = async (size, expectTotal, label) => {
+    // 镜像出错时常常是 200 + 一个 HTML 错误页，按体积与长度双校验拦掉
+    if (size < MIN_ASSET_BYTES) throw new Error(`文件过小（${fmtSize(size)}），疑似镜像返回了错误页`);
+    if (expectTotal > 0 && size !== expectTotal) throw new Error(`文件不完整（${fmtSize(size)} / ${fmtSize(expectTotal)}）`);
+    // 官方 sha256 校验（最后一道、也是最硬的一道防线）
+    if (meta.sha256) {
+      if (onProgress) onProgress({ stage: "fingerprint/download", message: "校验下载完整性（sha256）…", pct: 100 });
+      const actual = await sha256File(dest);
+      if (actual !== meta.sha256) {
+        const err = new Error(`完整性校验失败：sha256 不匹配（实得 ${actual.slice(0, 12)}…，应为 ${meta.sha256.slice(0, 12)}…），文件已损坏`);
+        err.integrity = true;
+        throw err;
+      }
+    }
+    return { file: dest, size, mirror: label };
+  };
+
+  // ① 主引擎 aria2-next：支持多镜像 URI 自动故障转移与并发拉取，
+  // 避免单源卡慢时逐个重开进程；单节点（默认 cdn.gh-proxy.org）失败/过慢时，
+  // 自动扩展到测速排序后的多镜像池（direct 与 ip-direct 保持用户明确意图）。
+  if (dl.engine !== "node" && aInfo.ok) {
+    const isExplicitDirect = mirror === "direct" || mirror === IP_DIRECT;
+    const ariaMirrors = activeMirrors
+      .filter((p) => p !== IP_DIRECT_FALLBACK && !(mirror === IP_DIRECT && p === ""));
+    const runAriaUrls = async (urls, label, opts2) => {
+      if (!urls.length) return null;
+      if (onProgress) onProgress({ stage: "fingerprint/download", message: `下载源: ${label}`, pct: 0 });
+      const ar = await aria2.downloadWithAria2({
+        urls,
+        destFile: dest,
+        signal,
+        connections: dl.connections,
+        expectedSha256: meta.sha256 || "",
+        total,
+        lowestSpeedLimit: opts2 && opts2.lowestSpeedLimit,
+        onProgress: makeAriaProgress(label),
+      });
+      if (ar.canceled) {
+        const e = new Error("下载已取消");
+        e.canceled = true;
+        throw e;
+      }
+      if (ar.ok) {
+        const size = fs.existsSync(dest) ? fs.statSync(dest).size : ar.bytes;
+        return await verifyDownloadedAsset(size, total, label);
+      }
+      lastErr = new Error(ar.error || "aria2-next 下载失败");
+      logger.warn(`aria2-next 下载失败（${label}）：${ar.error}`);
+      clearAriaFiles();
+      return null;
+    };
+
+    try {
+      const primaryUrls = ariaMirrors.slice(0, 6).map((p) => p + raw);
+      const primaryLabel = primaryUrls.length > 1
+        ? `多镜像并发（${primaryUrls.length} 源）`
+        : (ariaMirrors[0] ? ariaMirrors[0].replace(/\/$/, "") : "直连（系统 DNS）");
+      const hit = await runAriaUrls(primaryUrls, primaryLabel);
+      if (hit) return hit;
+
+      // 用户未指定 direct/ip-direct 且单源失败 → 自动扩容到测速后的多镜像池
+      let fallbackAriaUrls = [];
+      if (ariaMirrors.length === 1 && !isExplicitDirect) {
+        logger.warn(`指定镜像 ${primaryLabel} 下载失败或过慢，自动启用多镜像测速回落…`);
+        const failedPrefix = ariaMirrors[0];
+        const ranked = await mirrorsByLatency();
+        const extra = ranked.filter((p) => p !== failedPrefix);
+        activeMirrors = [failedPrefix, ...extra, IP_DIRECT_FALLBACK];
+        fallbackAriaUrls = extra.slice(0, 6).map((p) => p + raw);
+        if (!pinnedIp) {
+          try { pinnedIp = await fastHosts.githubIp(); } catch {}
+        }
+        const hit2 = await runAriaUrls(fallbackAriaUrls, `自动回落多镜像（${fallbackAriaUrls.length} 源）`);
+        if (hit2) return hit2;
+      }
+
+      // 极慢宽带宽容重试：仅在低速中止且非哈希不符时放宽到 4K 再试一次最优源
+      const bestRetryUrl = (fallbackAriaUrls[0] || primaryUrls[0] || "");
+      const isLowSpeedErr = lastErr && /退出码 5|速度低于下限/.test(lastErr.message || "");
+      if (bestRetryUrl && isLowSpeedErr) {
+        logger.info("所有镜像均低于 32KB/s，改用宽容阈值（4KB/s）重试最优源…");
+        const hit3 = await runAriaUrls([bestRetryUrl], "慢网宽容重试", { lowestSpeedLimit: "4K" });
+        if (hit3) return hit3;
+      }
+      logger.warn(`aria2-next 本轮未完成，回退 Node.js 下载：${lastErr ? lastErr.message : "未知"}`);
+    } catch (e) {
+      if (e && e.canceled) throw e;
+      lastErr = e;
+      clearAriaFiles();
+      logger.warn(`aria2-next 校验或运行异常，回退 Node.js 下载：${e.message}`);
+    }
+  }
+
+  // ② Node.js 两轮回退：第一轮允许续传（省带宽）；一轮下来全挂过就清掉分片从头再来一次。
   for (const allowResume of [true, false]) {
     throwIfAborted(signal);
     if (!allowResume) {
@@ -1642,7 +1849,7 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
         } catch {}
       }
     }
-    for (const prefix of mirrors) {
+    for (const prefix of activeMirrors) {
       throwIfAborted(signal);
       const preferred = prefix === IP_DIRECT_FALLBACK || mirror === IP_DIRECT;
       const effectivePrefix = preferred ? "" : prefix;
@@ -1652,89 +1859,28 @@ async function downloadAsset(version, onProgress, mirror, signal, opts) {
       const attemptIp = preferred ? pinnedIp : null;
       try {
         if (onProgress) onProgress({ stage: "fingerprint/download", message: `下载源: ${label}`, pct: 0 });
-        // 分片并发：能探到总长就用（实测16 线程能把直连从 0.63 拉到 5.5 MiB/s）。
-        // 探不到总长就没法切分，老老实实退回串行。
-        let r;
-        if (dl.engine !== "node" && aInfo.ok) {
-          const ar = await aria2.downloadWithAria2({
-            url: effectivePrefix + raw,
-            destFile: dest,
-            signal,
-            connections: dl.connections,
-            expectedSha256: meta.sha256 || "",
-            total,
-            onProgress: (p) => {
-              if (!onProgress) return;
-              onProgress({
-                ...p,
-                stage: "fingerprint/download",
-                mirror: label,
-                message: `aria2-next ${p.connections} 连接  ${fmtSize(p.loaded)} / ${fmtSize(p.total || total)}` +
-                  (p.speed ? `  ${fmtSize(p.speed)}/s` : ""),
-              });
-            },
-          });
-          if (ar.canceled) {
-            const e = new Error("下载已取消");
-            e.canceled = true;
-            throw e;
-          }
-          if (ar.ok) {
-            r = { total, size: ar.bytes, engine: "aria2" };
-          } else {
-            logger.warn(`aria2-next 下载失败（${label}）：${ar.error}；本轮换回 Node.js 下载`);
-            // aria2 多连接会先写高偏移，文件体积可能已等于总长但中间有空洞。
-            // 留给 Node.js 的 Range 续传会拼出坏文件，必须整体清掉。
-            for (const f of [dest, dest + ".aria2"]) {
-              try {
-                fs.rmSync(f, { force: true });
-              } catch {}
-            }
-          }
-        }
+        let r = null;
         if (!r) {
-          // 分片并发：能探到总长就用（实测16 线程能把直连从 0.63 拉到 5.5 MiB/s）。
+          // 分片并发：能探到总长就用（实测 16 线程能把直连从 0.63 拉到 5.5 MiB/s）。
           // 探不到总长就没法切分，老老实实退回串行。
-          if (total > 0) {
-            r = await downloadParallel(raw, effectivePrefix, dest, total, (p) =>
-              onProgress({ ...p, mirror: label })
-            , signal, attemptIp);
-          } else {
-            r = await downloadOnce(effectivePrefix + raw, dest, (p) =>
-              onProgress({ ...p, stage: "fingerprint/download", mirror: label })
-            , total, allowResume, signal, attemptIp);
-          }
+          r = total > 0
+            ? await downloadParallel(raw, effectivePrefix, dest, total, (p) =>
+                onProgress({ ...p, mirror: label })
+              , signal, attemptIp)
+            : await downloadOnce(effectivePrefix + raw, dest, (p) =>
+                onProgress({ ...p, stage: "fingerprint/download", mirror: label })
+              , total, allowResume, signal, attemptIp);
         }
         const size = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
-        // 镜像出错时常常是 200 + 一个 HTML 错误页，按体积与长度双校验拦掉
-        if (size < MIN_ASSET_BYTES) throw new Error(`文件过小（${fmtSize(size)}），疑似镜像返回了错误页`);
-        if (r.total > 0 && size !== r.total) throw new Error(`文件不完整（${fmtSize(size)} / ${fmtSize(r.total)}）`);
-        // 官方 sha256 校验（最后一道、也是最硬的一道防线）：
-        // gh-proxy 对续传分片做重压缩，长度校验完全测不出来，只有哈希能抓住。
-        if (meta.sha256) {
-          if (onProgress) onProgress({ stage: "fingerprint/download", message: "校验下载完整性（sha256）…", pct: 100 });
-          const actual = await sha256File(dest);
-          if (actual !== meta.sha256) {
-            const err = new Error(`完整性校验失败：sha256 不匹配（实得 ${actual.slice(0, 12)}…，应为 ${meta.sha256.slice(0, 12)}…），文件已损坏`);
-            err.integrity = true; // 分片不可信，外层会清掉重下
-            throw err;
-          }
-        }
-        return { file: dest, size, mirror: label };
+        return await verifyDownloadedAsset(size, r.total, label);
       } catch (e) {
         if (e && e.canceled) throw e;
         lastErr = e;
         logger.warn(`环境拟真浏览器下载失败（${label}）: ${e.message}`);
-        // 两种情况本地分片都不可信，必须清掉从头再来：
-        //   ① 完整性校验失败（镜像提前断流，分片是残缺的）
-        //   ② 体积异常的小文件（镜像返回了 HTML 错误页），留着会让续传一路错下去
-        // 其余（网络中断等）保留分片，下一个镜像接着续传。
         try {
           const st = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
           if (st > 0 && (e.integrity || st < MIN_ASSET_BYTES)) fs.rmSync(dest, { force: true });
         } catch {}
-        // 并发分片失败时同理：残缺的分片留着会让下轮续传拼出坏文件。
-        // 判据是「没有一片达到完整长度」——只要有一片是好的，它就还能复用。
         if (e.noRange || e.integrity || e.idle) {
           for (const f of listParts(dest)) {
             try {
@@ -2489,6 +2635,8 @@ module.exports = {
   pickConnections,
   DEFAULT_MIRROR,
   resolveMirrors,
+  scoreMirror,
+  resetMirrorCache,
   sha256File,
   mirrorLatency,
   stagingDir,

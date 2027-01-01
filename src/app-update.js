@@ -3,6 +3,8 @@ const fs = require("fs");
 const path = require("path");
 const updateSignature = require("./update-signature");
 const aria2 = require("./aria2-downloader");
+const fastHosts = require("./fast-hosts");
+const httpGet = require("./http-get");
 
 const OWNER = "zefeng1236";
 const REPO = "ms-rewards-auto";
@@ -16,6 +18,8 @@ const MIRROR_PREFIXES = [
   "https://cdn.gh-proxy.org/",
   "https://gh-proxy.com/",
   "https://v4.gh-proxy.org/",
+  "https://edgeone.gh-proxy.org/",
+  "https://hk.gh-proxy.org/",
   "https://gh-proxy.org/",
   "https://axisnow.gh-proxy.org/",
   "https://v6.gh-proxy.org/",
@@ -114,22 +118,154 @@ function compareVersion(a, b) {
   return 0;
 }
 
+function prefixFromMirrorKey(mirrorKey) {
+  const k = String(mirrorKey == null ? "" : mirrorKey).trim().toLowerCase();
+  if (!k || k === "auto" || k === "ip-direct") return null;
+  if (k === "direct") return "";
+  const candidate = `https://${k.replace(/^https?:\/\//, "").replace(/\/+$/, "")}/`;
+  return MIRROR_PREFIXES.includes(candidate) ? candidate : null;
+}
+
+/**
+ * 并发竞速拉取 GitHub Releases JSON：
+ *   Wave 1：并发请求前 3 个节点，首个成功响应立即胜出并中止其余请求；
+ *   Wave 2：若前 3 个全败，并发请求剩余节点；
+ *   Wave 3：若目标为 api.github.com 且镜像均失败，使用 fast-hosts 优选 IP 直连兜底。
+ */
 async function fetchJsonWithMirror(rawUrl, init = {}) {
   let lastErr = null;
-  for (const prefix of MIRROR_PREFIXES) {
+  const raceWave = async (prefixes, timeoutMs) => {
+    const controllers = prefixes.map(() => new AbortController());
+    const timers = controllers.map((ac) => setTimeout(() => ac.abort(), timeoutMs));
     try {
-      const res = await fetch(prefix + rawUrl, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(12000),
-        ...init,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      return await Promise.any(
+        prefixes.map(async (prefix, idx) => {
+          const res = await fetch(prefix + rawUrl, {
+            redirect: "follow",
+            ...init,
+            signal: controllers[idx].signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        })
+      );
+    } catch (aggErr) {
+      if (aggErr && Array.isArray(aggErr.errors) && aggErr.errors.length) {
+        lastErr = aggErr.errors[aggErr.errors.length - 1];
+      } else {
+        lastErr = aggErr;
+      }
+      return undefined;
+    } finally {
+      timers.forEach((t) => clearTimeout(t));
+      controllers.forEach((ac) => { try { ac.abort(); } catch {} });
+    }
+  };
+
+  const first = await raceWave(MIRROR_PREFIXES.slice(0, 3), 8000);
+  if (first !== undefined) return first;
+
+  const rest = MIRROR_PREFIXES.slice(3);
+  if (rest.length) {
+    const second = await raceWave(rest, 10000);
+    if (second !== undefined) return second;
+  }
+
+  if (/^https:\/\/api\.github\.com\//.test(rawUrl)) {
+    try {
+      const apiIp = await fastHosts.apiGithubIp();
+      if (apiIp) {
+        const res = await httpGet.get(rawUrl, {
+          headers: init.headers || { Accept: "application/vnd.github+json" },
+          timeoutMs: 8000,
+          ip: { "api.github.com": apiIp },
+        });
+        if (res && res.ok) return await res.json();
+      }
     } catch (e) {
       lastErr = e;
     }
   }
+
   throw lastErr || new Error("无法连接更新服务器");
+}
+
+/**
+ * 并发微吞吐探测所有镜像（64KB Range）：
+ *   - 剔除返回 HTML 错误页或非 MZ 魔数的假 200 节点；
+ *   - 按「获取 512KB 分片的等效耗时」= TTFB + 512KB / 吞吐 排序；
+ *   - 若用户指定 preferredMirror 且它探测可用、速度未落后最优节点超过 2 倍，保留在首位；
+ *   - 同时回传权威 total（来自 Content-Range），供 aria2 --expected-length 校验使用。
+ */
+async function probeDownloadMirrors(rawUrl, preferredMirror) {
+  const results = await Promise.all(
+    MIRROR_PREFIXES.map(async (prefix, idx) => {
+      const t0 = Date.now();
+      try {
+        const res = await fetch(prefix + rawUrl, {
+          method: "GET",
+          headers: { Range: "bytes=0-65535", Accept: "application/octet-stream" },
+          redirect: "follow",
+          signal: AbortSignal.timeout(4000),
+        });
+        const ctype = String(res.headers.get("content-type") || "").toLowerCase();
+        if ((!res.ok && res.status !== 206) || ctype.includes("text/html")) {
+          try { if (res.body) await res.body.cancel(); } catch {}
+          return { prefix, idx, ok: false, score: Number.MAX_SAFE_INTEGER, total: 0 };
+        }
+        const ttfb = Date.now() - t0;
+        const cr = res.headers.get("content-range") || "";
+        const crTotal = Number((cr.match(/\/(\d+)/) || [])[1]) || 0;
+        const cl = Number(res.headers.get("content-length")) || 0;
+        const total = crTotal || (res.status === 200 ? cl : 0);
+
+        let got = 0;
+        let head = null;
+        if (res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          while (got < 65536) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!head && value.length >= 2) head = [value[0], value[1]];
+            got += value.length;
+          }
+          try { await reader.cancel(); } catch {}
+        }
+        // 非 MZ 头的响应（伪装成 200 的错误页）直接判不可用
+        if (head && (head[0] !== 0x4d || head[1] !== 0x5a)) {
+          return { prefix, idx, ok: false, score: Number.MAX_SAFE_INTEGER, total: 0 };
+        }
+        const totalMs = Math.max(1, Date.now() - t0);
+        const bps = got >= 8192 ? Math.round((got / totalMs) * 1000) : 0;
+        const score = bps > 0
+          ? ttfb + Math.round(((512 * 1024) / Math.max(1024, bps)) * 1000)
+          : ttfb + 15000;
+        return { prefix, idx, ok: true, score, ttfb, bps, total };
+      } catch {
+        return { prefix, idx, ok: false, score: Number.MAX_SAFE_INTEGER, total: 0 };
+      }
+    })
+  );
+
+  const okList = results.filter((r) => r.ok).sort((a, b) => a.score - b.score || a.idx - b.idx);
+  const badList = results.filter((r) => !r.ok).sort((a, b) => a.idx - b.idx);
+
+  // 尊重用户偏好节点（若它可用且不比冠军慢 2 倍以上）
+  const pref = prefixFromMirrorKey(preferredMirror);
+  if (pref !== null && okList.length > 1) {
+    const prefIdx = okList.findIndex((r) => r.prefix === pref);
+    if (prefIdx > 0 && okList[prefIdx].score <= okList[0].score * 2) {
+      const [item] = okList.splice(prefIdx, 1);
+      okList.unshift(item);
+    }
+  }
+
+  const total = (okList.find((r) => r.total > 0) || {}).total || 0;
+  return {
+    rankedPrefixes: [...okList, ...badList].map((r) => r.prefix),
+    total,
+    probeCount: okList.length,
+  };
 }
 
 function normalizeAsset(asset) {
@@ -276,6 +412,9 @@ const PART_SUFFIX = ".part";
  * 空闲超时两头兼顾：下得慢但一直有数据 → 不打扰；彻底断流 → 30 秒自动换源续传。
  */
 const STALL_IDLE_MS = 30000;
+/** 低速熔断滑动窗口与最小均速（与 fingerprint-browser.js 对齐） */
+const STALL_WINDOW_MS = 20000;
+const STALL_MIN_BPS = 32 * 1024;
 
 /**
  * 内置下载安装包：流式写入 `.part` 半成品，成功后改名为 destFile。
@@ -296,7 +435,7 @@ const STALL_IDLE_MS = 30000;
  * 为什么不是 electron 的 session.downloadURL：那个走 Chromium 下载栈，
  * 一来在无窗口/后台场景不好用，二来镜像链需要逐个试（下载栈没法优雅回退）。
  */
-async function downloadUpdate({ url, destFile, signal, onProgress, engine, connections, expectedSha256 }) {
+async function downloadUpdate({ url, destFile, signal, onProgress, engine, connections, expectedSha256, preferredMirror }) {
   const rawUrl = String(url || "");
   if (!rawUrl) return { ok: false, error: "缺少下载地址" };
 
@@ -314,88 +453,125 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
     } catch {}
   }
 
+  if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };
+
+  // 并发吞吐探测：按真实 64KB Range 速率重排镜像，剔除错误页并拿到权威文件总长
+  let rankedPrefixes = MIRROR_PREFIXES.slice();
+  let probedTotal = 0;
+  try {
+    const probed = await probeDownloadMirrors(rawUrl, preferredMirror);
+    if (probed && Array.isArray(probed.rankedPrefixes) && probed.rankedPrefixes.length) {
+      rankedPrefixes = probed.rankedPrefixes;
+      probedTotal = Number(probed.total) || 0;
+    }
+  } catch {}
+  if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };
+
+  const commitVerifiedPart = (bytes, sha256, engineName) => {
+    // 公共校验绝不旁路：与 Node.js 路径一样验 MZ 魔数，
+    // 挡住「HTTP 200 + HTML 错误页」被当成安装包落盘。
+    let headOk = false;
+    try {
+      const fd = fs.openSync(partFile, "r");
+      const head = Buffer.alloc(2);
+      const got = fs.readSync(fd, head, 0, 2, 0);
+      fs.closeSync(fd);
+      headOk = got === 2 && head[0] === 0x4d && head[1] === 0x5a;
+    } catch {}
+    if (!headOk) {
+      for (const f of [partFile, partFile + ".aria2"]) {
+        try { fs.rmSync(f, { force: true }); } catch {}
+      }
+      return { ok: false, error: "下载内容不是 Windows 可执行文件（疑似镜像错误页）" };
+    }
+    // 原子交换落盘，保留旧包 .bak 防止 rename 失败丢包
+    const backupFile = destFile + ".bak";
+    const hadDest = fs.existsSync(destFile);
+    try {
+      if (hadDest) {
+        try { fs.rmSync(backupFile, { force: true }); } catch {}
+        fs.renameSync(destFile, backupFile);
+      }
+      try {
+        fs.renameSync(partFile, destFile);
+      } catch (renameErr) {
+        if (hadDest && fs.existsSync(backupFile)) {
+          try { fs.renameSync(backupFile, destFile); } catch {}
+        }
+        throw renameErr;
+      }
+      if (hadDest) {
+        try { fs.rmSync(backupFile, { force: true }); } catch {}
+      }
+    } catch (e) {
+      return { ok: false, fatal: true, error: `下载完成但无法落盘：${e.message}` };
+    }
+    try { fs.rmSync(partFile + ".aria2", { force: true }); } catch {}
+    return { ok: true, path: destFile, bytes, sha256, engine: engineName };
+  };
+
   // aria2-next 主引擎（用户 2026-12-02 定）：默认启用，仅 engine==="node" 时跳过。
-  // 二进制缺失/哈希不符/启动失败/全镜像失败 → 一律回落到下面的 Node.js 镜像链。
+  // 多镜像 URI 一次性交给 aria2-next 自动故障转移与并发拉取；全部失败才回退 Node.js。
   if (engine !== "node") {
     const info = await aria2.getAria2Info();
     if (info.ok) {
       const n = Number(connections) > 0 ? Number(connections) : aria2.DEFAULT_CONNECTIONS;
-      logger.info(`[downloadUpdate] aria2-next ${info.version}，${n} 连接`);
+      const ariaUrls = rankedPrefixes.slice(0, 6).map((p) => p + rawUrl);
+      logger.info(`[downloadUpdate] aria2-next ${info.version}，${n} 连接，${ariaUrls.length} 镜像并发候选`);
       let lastAriaErr = "";
-      for (const prefix of MIRROR_PREFIXES) {
-        if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };
-        const r = await aria2.downloadWithAria2({
-          url: prefix + rawUrl,
+
+      const r = await aria2.downloadWithAria2({
+        urls: ariaUrls,
+        destFile: partFile,
+        signal,
+        onProgress,
+        connections: n,
+        expectedSha256: trusted,
+        total: probedTotal,
+      });
+      if (r.canceled) return { ok: false, canceled: true, error: "下载已取消" };
+      if (r.ok) {
+        const committed = commitVerifiedPart(r.bytes, r.sha256, "aria2");
+        if (committed.ok || committed.fatal) return committed;
+        lastAriaErr = committed.error;
+      } else {
+        lastAriaErr = r.error || "aria2-next 下载失败";
+      }
+      for (const f of [partFile, partFile + ".aria2"]) {
+        try { fs.rmSync(f, { force: true }); } catch {}
+      }
+
+      // 极慢宽带宽容重试：非校验失败时放宽到 4K 再试一次冠军镜像
+      if (!/sha256|校验和|错误页/i.test(lastAriaErr) && ariaUrls.length && !(signal && signal.aborted)) {
+        logger.info(`[downloadUpdate] aria2-next 首轮未成（${lastAriaErr}），放宽低速阈值重试最优源`);
+        const r2 = await aria2.downloadWithAria2({
+          urls: [ariaUrls[0]],
           destFile: partFile,
           signal,
           onProgress,
           connections: n,
           expectedSha256: trusted,
+          total: probedTotal,
+          lowestSpeedLimit: "4K",
         });
-        if (r.canceled) return { ok: false, canceled: true, error: "下载已取消" };
-        if (r.ok) {
-          // 公共校验绝不旁路：与 Node.js 路径一样验 MZ 魔数，
-          // 挡住「HTTP 200 + HTML 错误页」被当成安装包落盘。
-          let headOk = false;
-          try {
-            const fd = fs.openSync(partFile, "r");
-            const head = Buffer.alloc(2);
-            const got = fs.readSync(fd, head, 0, 2, 0);
-            fs.closeSync(fd);
-            headOk = got === 2 && head[0] === 0x4d && head[1] === 0x5a;
-          } catch {}
-          if (!headOk) {
-            lastAriaErr = "下载内容不是 Windows 可执行文件（疑似镜像错误页）";
-            for (const f of [partFile, partFile + ".aria2"]) {
-              try {
-                fs.rmSync(f, { force: true });
-              } catch {}
-            }
-            continue;
-          }
-          // 与 Node.js 路径一致：先写 .part，校验通过后通过备份交换原子替换正式文件，
-          // 避免先删旧包再 rename 失败时丢失本地已有安装包。
-          const backupFile = destFile + ".bak";
-          const hadDest = fs.existsSync(destFile);
-          try {
-            if (hadDest) {
-              try { fs.rmSync(backupFile, { force: true }); } catch {}
-              fs.renameSync(destFile, backupFile);
-            }
-            try {
-              fs.renameSync(partFile, destFile);
-            } catch (renameErr) {
-              if (hadDest && fs.existsSync(backupFile)) {
-                try { fs.renameSync(backupFile, destFile); } catch {}
-              }
-              throw renameErr;
-            }
-            if (hadDest) {
-              try { fs.rmSync(backupFile, { force: true }); } catch {}
-            }
-          } catch (e) {
-            return { ok: false, error: `下载完成但无法落盘：${e.message}` };
-          }
-          try {
-            fs.rmSync(partFile + ".aria2", { force: true });
-          } catch {}
-          return { ok: true, path: destFile, bytes: r.bytes, sha256: r.sha256, engine: "aria2" };
+        if (r2.canceled) return { ok: false, canceled: true, error: "下载已取消" };
+        if (r2.ok) {
+          const committed2 = commitVerifiedPart(r2.bytes, r2.sha256, "aria2");
+          if (committed2.ok || committed2.fatal) return committed2;
+          lastAriaErr = committed2.error;
+        } else {
+          lastAriaErr = r2.error || lastAriaErr;
         }
-        lastAriaErr = r.error || "aria2-next 下载失败";
-        // 换镜像前清掉 aria2 的续传状态：不同 URL 的 .aria2 控制文件不能复用
         for (const f of [partFile, partFile + ".aria2"]) {
-          try {
-            fs.rmSync(f, { force: true });
-          } catch {}
+          try { fs.rmSync(f, { force: true }); } catch {}
         }
       }
+
       logger.warn(`[downloadUpdate] aria2-next 全镜像失败，回退 Node.js：${lastAriaErr}`);
       // ⚠️ aria2 的多连接会把高偏移先写进去，文件大小可能已经等于 total 但中间有空洞。
       //    直接留给 Node.js 的 Range 续传会拼出坏包，所以回退前必须清场。
       for (const f of [partFile, partFile + ".aria2"]) {
-        try {
-          fs.rmSync(f, { force: true });
-        } catch {}
+        try { fs.rmSync(f, { force: true }); } catch {}
       }
     } else {
       logger.warn(`[downloadUpdate] aria2-next 不可用，回退 Node.js：${info.error}`);
@@ -404,7 +580,7 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
 
   let lastErr = null;
   let canceled = false;
-  for (const prefix of MIRROR_PREFIXES) {
+  for (const prefix of rankedPrefixes) {
     if (signal && signal.aborted) {
       canceled = true;
       break;
@@ -424,6 +600,29 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
     lastErr = new Error(r.error || "下载失败");
   }
 
+  // 最后一搏：使用 fast-hosts 优选 IP 直连 github.com（绕开 hosts 阻断）
+  if (!canceled && /^https:\/\/github\.com\//.test(rawUrl)) {
+    try {
+      const ghIp = await fastHosts.githubIp();
+      if (ghIp) {
+        logger.info(`[downloadUpdate] 常规镜像均失败，尝试优选 IP 直连：${ghIp}`);
+        const rIp = await downloadAttempt({
+          fullUrl: rawUrl,
+          partFile,
+          destFile,
+          signal,
+          onProgress,
+          ip: { "github.com": ghIp },
+        });
+        if (rIp.ok) return rIp;
+        if (rIp.canceled) canceled = true;
+        else lastErr = new Error(rIp.error || "优选 IP 直连失败");
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
   if (canceled) {
     // 半成品**保留**：用户只是暂时取消，下次点「下载更新」直接续传。
     return { ok: false, canceled: true, error: "下载已取消" };
@@ -437,7 +636,7 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
  *
  * @param {number} [stallMs] 停滞判定阈值（默认 STALL_IDLE_MS；仅测试用）
  */
-async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress, stallMs }) {
+async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress, stallMs, minBps, stallWindowMs, ip }) {
   // 续传起点：已有半成品就接着下
   let have = 0;
   try {
@@ -453,6 +652,8 @@ async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress
 
   // 空闲看门狗：每收到一批字节就重新计时；到期 abort → reader.read() 报错退出
   const idleMs = Number(stallMs) > 0 ? Number(stallMs) : STALL_IDLE_MS;
+  const effMinBps = minBps !== undefined ? Math.max(0, Number(minBps) || 0) : STALL_MIN_BPS;
+  const effWindowMs = Number(stallWindowMs) > 0 ? Number(stallWindowMs) : STALL_WINDOW_MS;
   let idleTimer = null;
   const armIdle = () => {
     clearTimeout(idleTimer);
@@ -464,7 +665,9 @@ async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress
     armIdle();
     const headers = { Accept: "application/octet-stream" };
     if (have > 0) headers.Range = `bytes=${have}-`;
-    const res = await fetch(fullUrl, { redirect: "follow", signal: ctl.signal, headers });
+    const res = ip
+      ? await httpGet.get(fullUrl, { headers, signal: ctl.signal, timeoutMs: Math.min(idleMs, 20000), ip })
+      : await fetch(fullUrl, { redirect: "follow", signal: ctl.signal, headers });
 
     // 416：请求的 Range 越界 → 本地半成品与远端对不上，丢弃重来
     if (res.status === 416) {
@@ -543,6 +746,8 @@ async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress
     let loaded = have;
     let lastPct = -1;
     let lastPush = 0;
+    let winStart = start;
+    let winBytes = have;
     // 文件头校验：从头下载时攒够 2 字节就验 MZ 魔数（挡住「200 + 错误页」假安装包）；
     // 续传（have>0）已在上面验过本地 .part 的头部，这里不再验（首个分片是文件中段）。
     let headChecked = have > 0;
@@ -563,6 +768,17 @@ async function downloadAttempt({ fullUrl, partFile, destFile, signal, onProgress
         }
       }
       await writeChunk(value);
+      if (effMinBps > 0) {
+        const nowWin = Date.now();
+        if (nowWin - winStart >= effWindowMs) {
+          const bps = (loaded - winBytes) / ((nowWin - winStart) / 1000);
+          if (bps < effMinBps) {
+            throw new Error("下载源速度过低，自动切换下载源");
+          }
+          winStart = nowWin;
+          winBytes = loaded;
+        }
+      }
       if (onProgress) {
         const now = Date.now();
         const pct = total > 0 ? Math.floor((loaded / total) * 100) : 0;
@@ -773,15 +989,20 @@ function cleanupOldSetups(dir, keepFile, keep = 1) {
 module.exports = {
   OWNER,
   REPO,
+  MIRROR_PREFIXES,
   UPDATE_SUBDIR,
   PART_SUFFIX,
   STALL_IDLE_MS,
+  STALL_WINDOW_MS,
+  STALL_MIN_BPS,
   resolveUpdateDir,
   verifyUpdateFile,
   versionFromSetupFile,
   compareVersion,
   cleanupOldSetups,
   sha256File,
+  fetchJsonWithMirror,
+  probeDownloadMirrors,
   checkAppUpdate,
   fetchReleaseNotes,
   downloadUpdate,

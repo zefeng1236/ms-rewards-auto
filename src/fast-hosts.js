@@ -29,8 +29,18 @@
 
 const https = require("https");
 
-/** 优选 IP 数据源：返回形如 { "10": ["20.205.243.166","github.com"], ... } */
+/** 优选 IP 数据源：hosts.gitcdn.top 作为保留引用（历史兼容）；主源优先 raw.hellogithub.com */
 const HOSTS_JSON_URL = "https://hosts.gitcdn.top/hosts.json";
+
+/**
+ * 多源 hosts.json 列表（按可用性排序）。
+ * 2026-12 实测 hosts.gitcdn.top 已返回 HTML 错误页而非 JSON，因此将
+ * raw.hellogithub.com/hosts.json 放在首位，保留 gitcdn 作为第二回退源。
+ */
+const HOSTS_JSON_SOURCES = [
+  "https://raw.hellogithub.com/hosts.json",
+  HOSTS_JSON_URL,
+];
 
 /** 缓存有效期：6 小时 */
 const TTL_MS = 6 * 60 * 60 * 1000;
@@ -40,63 +50,120 @@ const WANTED = ["github.com", "api.github.com"];
 
 let cache = { at: 0, map: {} };
 
-/**
- * 拉取并解析 hosts.json → { 域名: 优选 IP }。
- *
- * 解析容错：接口返回的是扁平对象，key 是数组下标的字符串，value 是
- * `[ip, domain]`。任何一条不符合结构就跳过那条，不能因为一个域名
- * 的格式变了就让整份缓存作废。
- *
- * @returns {Promise<Record<string,string>>} 域名 → IP；取不到时返回 {} （空对象，
- *   调用方看到空就该退回普通直连，不该抛错卡住下载）
- */
-async function fetchPreferredIps() {
-  if (Date.now() - cache.at < TTL_MS && Object.keys(cache.map).length) return cache.map;
+/** 校验是否为合法公网 IPv4（拒绝环回 / 私有 / 链路本地 / TUN fake-ip 段，防止污染） */
+function isValidPublicIpv4(ip) {
+  const s = String(ip == null ? "" : ip).trim();
+  const parts = s.split(".");
+  if (parts.length !== 4) return false;
+  const nums = [];
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return false;
+    const n = Number(p);
+    if (n < 0 || n > 255) return false;
+    nums.push(n);
+  }
+  const [a, b] = nums;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a >= 224) return false;
+  return true;
+}
 
+/**
+ * 解析 hosts.json 原文（兼容数组 [[ip, domain], ...] 与扁平对象 { "0": [ip, domain], ... }）。
+ * 跳过 HTML、格式非法或非公网 IPv4 条目。
+ */
+function parseHostsPayload(raw) {
+  const text = String(raw == null ? "" : raw).trim();
+  if (!text || text.startsWith("<")) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const entries = Array.isArray(parsed) ? parsed : Object.values(parsed || {});
+  const map = {};
+  for (const v of entries) {
+    if (!Array.isArray(v) || v.length < 2) continue;
+    const ip = String(v[0] || "").trim();
+    const domain = String(v[1] || "").trim().toLowerCase();
+    if (!domain || !isValidPublicIpv4(ip)) continue;
+    map[domain] = ip;
+  }
+  return map;
+}
+
+function defaultFetchHostsText(url) {
   return new Promise((resolve) => {
     const req = https.get(
-      HOSTS_JSON_URL,
-      { timeout: 8000, headers: { Accept: "application/json", "User-Agent": "MS-Rewards-Auto" } },
+      url,
+      { timeout: 6000, headers: { Accept: "application/json", "User-Agent": "MS-Rewards-Auto" } },
       (res) => {
         if (res.statusCode !== 200) {
           res.resume();
-          resolve({});
+          resolve("");
           return;
         }
         let raw = "";
         res.setEncoding("utf8");
-        // 上限 512KB：这是1.7KB 的接口，异常大响应直接掐掉防挂住
+        // 上限 512KB：正常 hosts.json 仅数 KB，异常大响应直接掐掉防挂住
         res.on("data", (d) => {
           raw += d;
           if (raw.length > 512 * 1024) {
             req.destroy();
-            resolve({});
+            resolve("");
           }
         });
-        res.on("end", () => {
-          try {
-            const j = JSON.parse(raw);
-            const map = {};
-            for (const v of Object.values(j || {})) {
-              if (Array.isArray(v) && v.length >= 2 && typeof v[0] === "string" && typeof v[1] === "string") {
-                map[v[1]] = v[0];
-              }
-            }
-            cache = { at: Date.now(), map };
-            resolve(map);
-          } catch {
-            resolve({});
-          }
-        });
-        res.on("error", () => resolve({}));
+        res.on("end", () => resolve(raw));
+        res.on("error", () => resolve(""));
       }
     );
     req.on("timeout", () => {
       req.destroy();
-      resolve({});
+      resolve("");
     });
-    req.on("error", () => resolve({}));
+    req.on("error", () => resolve(""));
   });
+}
+
+/**
+ * 拉取并解析 hosts.json → { 域名: 优选 IP }（支持多源回退）。
+ *
+ * @param {{sources?: string[], fetcher?: (url: string) => Promise<string>}} [opts]
+ * @returns {Promise<Record<string,string>>} 域名 → IP；取不到时返回 {} （空对象，
+ *   调用方看到空就该退回普通直连，不该抛错卡住下载）
+ */
+async function fetchPreferredIps(opts) {
+  const custom = opts && (opts.sources || opts.fetcher);
+  if (!custom && Date.now() - cache.at < TTL_MS && Object.keys(cache.map).length) return cache.map;
+
+  const list = opts && Array.isArray(opts.sources) && opts.sources.length
+    ? opts.sources
+    : HOSTS_JSON_SOURCES;
+  const loadText = (opts && typeof opts.fetcher === "function") ? opts.fetcher : defaultFetchHostsText;
+
+  for (const url of list) {
+    try {
+      const raw = await loadText(url);
+      const map = parseHostsPayload(raw);
+      if (map["github.com"] || map["api.github.com"]) {
+        if (!custom) cache = { at: Date.now(), map };
+        return map;
+      }
+    } catch {
+      /* 单个源失败静默换下一个 */
+    }
+  }
+  return {};
+}
+
+/** 清空内存缓存（测试用） */
+function resetCache() {
+  cache = { at: 0, map: {} };
 }
 
 /**
@@ -157,9 +224,13 @@ function pinnedLookup(ipMap) {
 
 module.exports = {
   HOSTS_JSON_URL,
+  HOSTS_JSON_SOURCES,
   TTL_MS,
   WANTED,
+  isValidPublicIpv4,
+  parseHostsPayload,
   fetchPreferredIps,
+  resetCache,
   githubIp,
   apiGithubIp,
   ipFor,

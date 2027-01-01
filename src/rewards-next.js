@@ -18,6 +18,7 @@
 
 const logger = require("./logger");
 const { httpRequest } = require("./http");
+const riskSignals = require("./risk-signals");
 
 const REWARDS = "https://rewards.bing.com";
 const USERINFO_API = `${REWARDS}/api/getuserinfo`;
@@ -105,6 +106,61 @@ function parseVisualSearch(d) {
     .filter((p) => p && /visual.?search/i.test(`${p.offerId} ${p.title} ${p.promotionType}`));
 }
 
+/** 识别搜索倍率加成卡片（attributes.searchMultiplier / 描述 "Search 2x more" / offerId optin_3x） */
+function parseSearchPerk(d) {
+  const candidates = [
+    d && d.promotionalItem,
+    ...(Array.isArray(d && d.promotionalItems) ? d.promotionalItems : []),
+    ...(Array.isArray(d && d.morePromotions) ? d.morePromotions : []),
+  ];
+  for (const item of candidates) {
+    if (!item || typeof item !== "object") continue;
+    const attrs = item.attributes || {};
+    const offerId = String(item.offerId || attrs.offerid || "");
+    const desc = String(item.description || attrs.description || "");
+    if (!offerId) continue;
+    const mAttr = Number(attrs.searchMultiplier);
+    const mDesc = /search\s*(\d+)\s*x\s*more/i.exec(desc);
+    const mOffer = /optin[_-]?(\d+)x(?:[_-]|$)/i.exec(offerId);
+    const hit = (Number.isFinite(mAttr) && mAttr > 1) || mDesc !== null || mOffer !== null;
+    if (!hit) continue;
+    const multiplier = Number.isFinite(mAttr) && mAttr > 1
+      ? mAttr
+      : mDesc
+        ? Number(mDesc[1])
+        : mOffer
+          ? Number(mOffer[1])
+          : 2;
+    const norm = normalizePromotion(item);
+    if (!norm) continue;
+    return { ...norm, multiplier, isPromotional: true };
+  }
+  return null;
+}
+
+/** 识别可领取的奖励积分条目（排除视觉搜索与兑换类最后领取） */
+function parseBonusPoints(d) {
+  const pools = [
+    ...(Array.isArray(d && d.streakBonusPromotions) ? d.streakBonusPromotions : []),
+    ...(Array.isArray(d && d.bonusPromotions) ? d.bonusPromotions : []),
+    ...(Array.isArray(d && d.promotionalItems) ? d.promotionalItems : []),
+    ...(Array.isArray(d && d.morePromotions) ? d.morePromotions : []),
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const raw of pools) {
+    const p = normalizePromotion(raw);
+    if (!p || !p.offerId || seen.has(p.offerId)) continue;
+    const sig = `${p.offerId} ${p.title} ${p.promotionType}`;
+    if (/visual.?search/i.test(sig)) continue;
+    if (/redeem\/sku|redeem\//i.test(`${p.offerId} ${p.destination}`)) continue;
+    if (!/bonus|claimbonus|streakbonus|levelbonus/i.test(sig)) continue;
+    seen.add(p.offerId);
+    out.push(p);
+  }
+  return out;
+}
+
 function parseDashboard(payload) {
   const d = (payload && payload.dashboard) || {};
   const root = payload || {};
@@ -115,17 +171,22 @@ function parseDashboard(payload) {
   for (const k of Object.keys(riskAttrs)) {
     if (/^serpbotscore$/i.test(k)) { botScore = num(riskAttrs[k], null); break; }
   }
+  const implicitRisk = riskSignals.detectImplicitBotLimit(payload);
   return {
     ok: true,
     availablePoints: num(user.availablePoints, num(root.catalog && root.catalog.availablePoints)),
     counters: user.counters || status.counters || {},
     warnings: parseRisk(d).warnings,
     botScore: botScore != null ? botScore : parseRisk(d).botScore,
+    implicitLimited: implicitRisk.likelyLimited,
+    implicitRisk,
     streakProtection: parseStreakProtection(d),
     punchCards: parsePunchCards(d),
     morePromotions: (Array.isArray(d.morePromotions) ? d.morePromotions : []).map(normalizePromotion).filter(Boolean),
     promotionalItems: (Array.isArray(d.promotionalItems) ? d.promotionalItems : []).map(normalizePromotion).filter(Boolean),
     visualSearch: parseVisualSearch(d),
+    searchPerk: parseSearchPerk(d),
+    bonusPoints: parseBonusPoints(d),
     dailySetKeys: Object.keys(d.dailySetPromotions || {}),
   };
 }
@@ -133,18 +194,23 @@ function parseDashboard(payload) {
 function parseFlyout(payload) {
   const u = (payload && payload.userInfo) || {};
   const promos = (Array.isArray(u.promotions) ? u.promotions : []).map(normalizePromotion).filter(Boolean);
+  const implicitRisk = riskSignals.detectImplicitBotLimit(payload);
   return {
     ok: true,
     source: "flyout",
     availablePoints: num(u.balance),
     counters: u.counters || {},
-    warnings: [],
+    warnings: implicitRisk.likelyLimited ? [riskSignals.BOT_WARNING] : [],
     botScore: null,
+    implicitLimited: implicitRisk.likelyLimited,
+    implicitRisk,
     streakProtection: { offerId: "", on: null, eligible: false, remainingDays: 0, streakCount: 0 },
     punchCards: [],
     morePromotions: promos,
     promotionalItems: [],
     visualSearch: promos.filter((p) => /visual.?search/i.test(`${p.offerId} ${p.title}`)),
+    searchPerk: parseSearchPerk((payload && payload.flyoutResult) || {}),
+    bonusPoints: [],
     dailySetKeys: [],
   };
 }
@@ -487,6 +553,8 @@ module.exports = {
   parseStreakProtection,
   normalizePromotion,
   parseVisualSearch,
+  parseSearchPerk,
+  parseBonusPoints,
   fetchDashboard,
   browserFetch,
   browserRequest,

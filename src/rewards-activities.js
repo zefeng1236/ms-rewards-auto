@@ -22,6 +22,33 @@ const safety = require("./account-safety");
 const REDEEM_RE = /redeem\/sku|redeem\/|claimreward/i;
 const MAX_ITEMS_PER_RUN = 10;
 
+/** 具名 Server Action 回退表（微软偶发重命名 action 时平滑兜底） */
+const ACTION_FALLBACKS = Object.freeze({
+  reportToggleStreakProtection: [
+    "reportToggleStreakProtection",
+    "reportSetStreakProtection",
+    "reportEnableStreakProtection",
+    "setStreakProtection",
+    "reportStreakProtection",
+  ],
+  reportClaimBonusPoints: ["reportClaimBonusPoints", "reportActivity"],
+});
+
+/** 从已发现的 actions 字典中按回退链解析 actionId */
+function resolveActionId(actions, primaryName) {
+  const map = actions && typeof actions === "object" ? actions : {};
+  if (map[primaryName]) return map[primaryName];
+  const candidates = ACTION_FALLBACKS[primaryName] || [];
+  for (const name of candidates) {
+    if (map[name]) return map[name];
+  }
+  if (primaryName === "reportToggleStreakProtection") {
+    const fuzzy = Object.keys(map).find((k) => /streak.*protect/i.test(k));
+    if (fuzzy) return map[fuzzy];
+  }
+  return "";
+}
+
 function timezoneOffset() {
   return String(-new Date().getTimezoneOffset());
 }
@@ -119,7 +146,59 @@ function collectPending(dash, opts = {}) {
       : /app|dailycheckin|readtoearn|checkin/i.test(`${item.offerId} ${item.title} ${item.promotionType}`)
         ? "app"
         : "promotion";
+    if (kind === "visualSearch" && opts.visualSearch === false) continue;
     addPromotion(item, kind, dashboardUrl, dashboardTree, "");
+  }
+
+  // ④ 搜索倍率加成（activateSearchPerk）：无积分上限字段，不受 skipNonPointTasks 过滤
+  if (opts.activateSearchPerk !== false && d.searchPerk && !d.searchPerk.complete && d.searchPerk.hash) {
+    const perk = d.searchPerk;
+    const key = perk.offerId || perk.hash;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({
+        kind: "searchPerk",
+        actionName: "reportActivity",
+        offerId: key,
+        hash: perk.hash,
+        title: perk.title || `激活 ${perk.multiplier || 2}x 搜索倍率加成`,
+        multiplier: perk.multiplier || 2,
+        points: 0,
+        url: dashboardUrl,
+        tree: dashboardTree,
+        args: [
+          perk.hash,
+          perk.activityType || 11,
+          {
+            offerid: key,
+            isPromotional: true,
+            timezoneOffset: timezoneOffset(),
+          },
+        ],
+      });
+    }
+  }
+
+  // ⑤ 奖励积分领取（claimBonusPoints）
+  if (opts.claimBonusPoints !== false) {
+    for (const item of Array.isArray(d.bonusPoints) ? d.bonusPoints : []) {
+      if (!item || !item.hash || item.complete || needsManualClaim(item)) continue;
+      if (opts.skipNonPointTasks !== false && item.points <= 0) continue;
+      const key = item.offerId || item.hash;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        kind: "bonusPoints",
+        actionName: "reportClaimBonusPoints",
+        offerId: key,
+        hash: item.hash,
+        title: item.title || "领取奖励积分",
+        points: item.points,
+        url: dashboardUrl,
+        tree: dashboardTree,
+        args: activityArgs(item),
+      });
+    }
   }
 
   return out.slice(0, max);
@@ -138,6 +217,29 @@ function summarizePending(pending) {
  *                      skipNonPointTasks / request（离线打桩注入）
  */
 async function runActivities(ctx, opts = {}) {
+  const actCfg =
+    (ctx && ctx.config && typeof ctx.config.get === "function" && (ctx.config.get().activities || {})) || {};
+  const mergedOpts = {
+    ...opts,
+    ensureStreakProtection:
+      opts.ensureStreakProtection !== undefined
+        ? opts.ensureStreakProtection
+        : actCfg.ensureStreakProtection !== false,
+    activateSearchPerk:
+      opts.activateSearchPerk !== undefined
+        ? opts.activateSearchPerk
+        : actCfg.activateSearchPerk !== false,
+    claimBonusPoints:
+      opts.claimBonusPoints !== undefined
+        ? opts.claimBonusPoints
+        : actCfg.claimBonusPoints !== false,
+    visualSearch:
+      opts.visualSearch !== undefined ? opts.visualSearch : actCfg.visualSearch !== false,
+    allowToggleWrite:
+      opts.allowToggleWrite !== undefined
+        ? opts.allowToggleWrite
+        : actCfg.autoExecute === true && actCfg.ensureStreakProtection === true,
+  };
   const dryRun = opts.dryRun !== false;
   const fetchOpts = opts.request ? { request: opts.request } : {};
   const before = await next.fetchDashboard(ctx, fetchOpts);
@@ -145,9 +247,12 @@ async function runActivities(ctx, opts = {}) {
     ok: Boolean(before && before.ok),
     source: before && before.source,
     dryRun,
+    warnings: (before && before.warnings) || [],
+    botScore: before ? before.botScore : null,
+    implicitLimited: Boolean(before && before.implicitLimited),
     streakProtection: before && before.streakProtection,
     punchCardCount: (before && before.punchCards || []).length,
-    pending: collectPending(before, opts),
+    pending: collectPending(before, mergedOpts),
     executed: [],
     reason: before && before.ok ? "" : (before && before.reason) || "数据源不可用",
   };
@@ -158,12 +263,12 @@ async function runActivities(ctx, opts = {}) {
   // 账号安全闸门：任一条件不过就一个 POST 都不发（用户硬约束：别把号搞封）。
   const plan = safety.planWrites(report.pending, before, {
     accountId: ctx.id,
-    nowMs: opts.nowMs,
-    maxWrites: opts.maxWrites,
-    allowBulk: opts.allowBulk,
-    allowToggleWrite: opts.allowToggleWrite,
-    ledgerDir: opts.ledgerDir,
-    requireGetuserinfo: opts.requireGetuserinfo,
+    nowMs: mergedOpts.nowMs,
+    maxWrites: mergedOpts.maxWrites,
+    allowBulk: mergedOpts.allowBulk,
+    allowToggleWrite: mergedOpts.allowToggleWrite,
+    ledgerDir: mergedOpts.ledgerDir,
+    requireGetuserinfo: mergedOpts.requireGetuserinfo,
   });
   report.safety = {
     allowed: plan.allowed.length,
@@ -184,7 +289,7 @@ async function runActivities(ctx, opts = {}) {
   }
   for (let i = 0; i < plan.allowed.length; i++) {
     const item = plan.allowed[i];
-    const actionId = discovery.actions[item.actionName];
+    const actionId = resolveActionId(discovery.actions, item.actionName);
     if (!actionId) {
       report.executed.push({ offerId: item.offerId, ok: false, reason: `缺少 action ${item.actionName}` });
       continue;
@@ -210,7 +315,7 @@ async function runActivities(ctx, opts = {}) {
   // 真机 11-17 实证：单独发 Server Action 上报能拿到 200，但 punchcard 进度与
   // 可用积分都不变 —— 说明还需要真实页面交互。此时必须如实标「未确认」且不重试。
   const after = await next.fetchDashboard(ctx, fetchOpts);
-  const pendingAfter = collectPending(after, opts);
+  const pendingAfter = collectPending(after, mergedOpts);
   const pointsBefore = Number(before && before.availablePoints);
   const pointsAfter = Number(after && after.availablePoints);
   const confirmed =
@@ -236,6 +341,8 @@ async function runActivities(ctx, opts = {}) {
 module.exports = {
   REDEEM_RE,
   MAX_ITEMS_PER_RUN,
+  ACTION_FALLBACKS,
+  resolveActionId,
   needsManualClaim,
   activityArgs,
   collectPending,

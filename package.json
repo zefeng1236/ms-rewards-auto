@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -41,6 +41,8 @@
     "test:desktop-config": "node scripts/test-desktop-config.js",
     "test:update-download-state": "node scripts/test-update-download-state.js",
     "test:fast-hosts": "node scripts/test-fast-hosts.js",
+    "test:github-accel": "node scripts/test-github-accel.js",
+    "test:mrs-enhancements": "node scripts/test-mrs-enhancements.js",
     "test:mirror-migration": "node scripts/test-mirror-migration.js",
     "test:force-run": "node scripts/test-force-run.js",
     "test:keep-alive": "node scripts/test-keep-alive.js",
