@@ -5603,6 +5603,25 @@ html[data-preset="opaque"] .compat-modal::backdrop {
     animation: none;
   }
 }
+/* 2027-01-01 紧急修复：深色模式下 rgba(255,255,255,0.04) 等半透明容器会被 liquid-glass
+   的 surfaceColorOf 忽略 alpha 取成纯白，误打 data-glass-tone="light" 并触发
+   data-[glass-tone=light]:text-neutral-900（纯黑字），在深色壁纸上几乎看不见。
+   本项目已强制深色，统一给深色玻璃宿主指定深色 --glass-tint 基底并锁定亮色文字 + 轻阴影兜底。 */
+:root[data-theme="dark"] [data-glass-host] {
+  --glass-tint: rgba(15, 20, 30, 0.6);
+}
+:root[data-theme="dark"] [data-glass-host][data-glass-tone="light"],
+:root[data-theme="dark"] [data-glass-popup][data-glass-tone="light"] {
+  color: var(--text, #e9edf5);
+}
+:root[data-theme="dark"] button[data-glass-host] {
+  color: #f1f5f9;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="dark"] button[data-glass-host].text-\[var\(--danger\)\] {
+  color: var(--danger, #f85149);
+}
+
 /* 0fr 生效的前提：内层可收缩且不溢出 */
 .report-date-panel-inner {
   min-height: 0;

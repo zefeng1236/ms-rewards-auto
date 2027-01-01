@@ -11136,6 +11136,12 @@ checkTrue(
     /html\[data-preset="opaque"\]\s*\{[\s\S]{0,400}?--color-accent:\s*var\(--accent/.test(css),
     "不桥接 --color-accent 时，用户在个性化页切换主题色后 Astryx 控件仍停留在固定蓝色"
   );
+  checkTrue(
+    "深色模式下液态玻璃按钮锁定深色 --glass-tint 与亮色文字（防半透明容器误判黑字）",
+    /:root\[data-theme="dark"\] \[data-glass-host\]\s*\{[\s\S]{0,120}?--glass-tint:/.test(css) &&
+      /:root\[data-theme="dark"\] button\[data-glass-host\]\s*\{[\s\S]{0,120}?color:\s*#f1f5f9/.test(css),
+    "liquid-glass 的 surfaceColorOf 忽略 rgba alpha 会把 .credit-item 误判成亮底，导致关于页按钮变成纯黑字"
+  );
 }
 
 /* ============ 汇总 ============ */

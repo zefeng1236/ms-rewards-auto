@@ -98,7 +98,7 @@ export interface GlassButtonProps
 
 /** 旧变体的语义色 / 强调度 → 新库的 tint 强度与文本色 */
 const BUTTON_VARIANTS: Record<LegacyButtonVariant, { tint: number; className: string }> = {
-  plain: { tint: 0.04, className: "text-[var(--text-dim)]" },
+  plain: { tint: 0.12, className: "text-[#e9edf5]" },
   glass: { tint: 0.12, className: "" },
   glassProminent: { tint: 0.32, className: "text-white" },
   destructive: { tint: 0.12, className: "text-[var(--danger)]" },
