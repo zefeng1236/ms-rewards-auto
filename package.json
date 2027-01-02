@@ -1,6 +1,6 @@
 {
   "name": "ms-rewards-auto",
-  "version": "0.19.1",
+  "version": "0.19.2",
   "buildNumber": "0",
   "description": "MS 积分（MS Rewards）自动任务独立软件 · 多账户隔离 · 加密保险库 · 密码强度校验 · 每日活动/每周领取 · Electron GUI",
   "main": "src/electron-main.js",
@@ -60,7 +60,8 @@
     "bump": "node scripts/bump-version.js",
     "clean:assets": "node scripts/clean-assets.js",
     "test:astryx-kit": "node scripts/test-astryx-kit.js",
-    "test:desktop-cooldown": "node scripts/test-desktop-cooldown.js"
+    "test:desktop-cooldown": "node scripts/test-desktop-cooldown.js",
+    "test:nsis": "node scripts/test-nsis-installer.js"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -86,18 +87,41 @@
     "rcedit": "^5.0.2",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
-    "vite": "^8.3.2"
+    "vite": "^8.4.6"
   },
   "overrides": {
     "follow-redirects": "1.16.2",
-    "cross-spawn": "7.1.0",
-    "tar": "8.0.2",
-    "ws": "8.23.0",
+    "cross-spawn": "7.1.2",
+    "tar": "8.2.5",
+    "ws": "8.23.4",
+    "axios": "1.23.0",
+    "js-yaml": "4.4.1",
+    "domutils": "4.2.0",
+    "@isaacs/nonrecursive-glob-match": "1.1.15",
     "app-builder-lib": {
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.33",
+      "@electron/asar": {
+        "minimatch": "3.1.5"
+      },
+      "filelist": {
+        "minimatch": "5.1.9"
+      },
+      "semver": "7.8.6",
+      "@electron/get": {
+        "semver": "6.3.2"
+      }
     },
     "@electron/universal": {
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.33"
+    },
+    "@electron/get": {
+      "semver": "7.8.6"
+    },
+    "simple-update-notifier": {
+      "semver": "7.8.6"
+    },
+    "tiny-async-pool": {
+      "semver": "5.7.3"
     },
     "glob": {
       "minimatch": "3.1.5"
@@ -191,7 +215,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MS Rewards Auto",
-      "perMachine": false,
+      "perMachine": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",

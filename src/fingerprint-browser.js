@@ -62,21 +62,25 @@ const aria2 = require("./aria2-downloader");
  */
 const ENGINES = {
   /**
-   * Chromix 157 —— 默认内核。231 patches，活跃维护，实测三个目标域零崩溃。
+   * Chromix 159 —— 默认内核。278 patches（Windows x64；Linux x64 为 272 个），活跃维护。
    *
    * 2026-10-27 从 154.0.8037.57 升级到 155.0.8059.79（上游 tag v155.0.8059.79）：
    * 上游本版修了「启动时区同步」「不透明 PNG 导出」「WebString::FromUtf8」三处，
    * 资产名（chromix-{win,linux}-x64.zip）与 tag 的 v 前缀均未变，flag 无破坏性变更。
-   * 2026-11-29 从 155.0.8059.79 升级到 157.0.8103.78（上游 tag v157.0.8103.78，
-   * 2026-11-20 发布，用户要求「更新到最新版」）：资产名与 tag 的 v 前缀仍未变。
-   * ⚠️ 上游自评 `full_acceptance=false`（指纹覆盖仍有缺项）——升级后必须按
-   *    MEMORY-验证与纪律.md 的「对照组 / 实验组」实测，不能只凭构建门禁 green 下结论。
+   * 2026-11-29 从 155.0.8059.79 升级到 157.0.8103.78（上游 tag v157.0.8103.78）。
+   * 2027-01-02 从 157.0.8103.78 升级到 159.0.8154.58（上游 tag v159.0.8154.58，
+   * 2026-12-20 发布）：资产名与 tag 的 v 前缀均未变；Windows x64 与 Linux x64
+   * 均通过上游原生门禁（ci_gate_passed=true）。159 起不传 --fingerprint 时默认每次
+   * 启动随机种子（本项目显式传 --fingerprint=<seed> 固定，行为不变），且无头/无显卡
+   * 时改为按种子给出真实显卡名而非 SwiftShader。
+   * ⚠️ 上游整体报告仍为 `full_acceptance=false`（指纹覆盖仍有缺项），升级后按
+   *    对照组/实验组实测为准。
    */
   chromix: {
     key: "chromix",
-    label: "Chromix 157",
+    label: "Chromix 159",
     repo: "xiaozhou26/Chromix",
-    version: "157.0.8103.78",
+    version: "159.0.8154.58",
     available: true,
     // Chromix 的 tag 带 v 前缀，且资产名**不含**版本号
     tag: (v) => `v${v}`,
@@ -86,40 +90,11 @@ const ENGINES = {
         : platform === "linux"
         ? "chromix-linux-x64.zip"
         : null,
-    notes: "默认内核。canvas / WebGL / 时区语言伪装完整，实测零崩溃。",
+    notes: "默认且唯一内置内核。canvas / WebGL / 时区语言伪装完整，Windows/Linux x64 均过上游门禁。",
   },
-
-  /**
-   * adryfish/fingerprint-chromium 150 —— 备用内核，**当前不可选**。
-   *
-   * 保留它的全部代码路径（下载 / 解压 / 启动 / 版本校验），只把 available 置 false
-   * 让 UI 禁用。上游 issue #94 修好后把 available 改 true 即可，无需其他改动。
-   */
-  fp150: {
-    key: "fp150",
-    label: "fingerprint-chromium 150",
-    repo: "adryfish/fingerprint-chromium",
-    version: "150.0.7871.186",
-    available: false,
-    // 已知缺陷（上游 issue #94，2026-10-03 报出未修）：开启 canvas 伪装时，
-    // 页面调 getImageData / WebGL readPixels 读回像素会让渲染进程 SIGSEGV
-    // （PC 固定在 chromium+0xf2da5fb，fault addr 是 tagged V8 heap 指针）。
-    // 崩溃有概率性，单次测试不作数 —— 项目每天真会访问的 REQUIRED_HOSTS
-    // 实测随机崩（单一真源见文件末尾的 REQUIRED_HOSTS，避免各处散写漂移）。
-    unavailableReason:
-      "存在已知崩溃缺陷：开启 canvas 伪装时，页面读取像素（getImageData / WebGL readPixels）" +
-      "会导致浏览器渲染进程崩溃（上游 issue #94，暂无补丁）。项目每天访问的登录与 Bing 页面" +
-      "正落在触发路径上，可能出现随机闪退。",
-    // 旧上游：tag 无 v 前缀，资产名**内嵌**版本号且带 build 编号后缀
-    tag: (v) => `${v}`,
-    asset: (platform, v) =>
-      platform === "win32"
-        ? `ungoogled-chromium_${v}-1.1_windows_x64.zip`
-        : platform === "linux"
-        ? `ungoogled-chromium-${v}-1-x86_64_linux.tar.xz`
-        : null,
-    notes: "旧内核，备用保留。等上游修好 canvas 崩溃后开放选择。",
-  },
+  // 2027-01-02：旧备用内核 fp150（adryfish/fingerprint-chromium 150.0.7871.186）已彻底移除；
+  // 历史配置若仍写着 engine: "fp150"，normalizeEngine() 会自动静默回落到 chromix，
+  // 并在启动时由 migrateAwayLegacyEngine() 清理可能残留的旧 fp150 目录。
 };
 
 /** 默认内核 key（写进配置层的 engine 缺省值） */
@@ -478,7 +453,7 @@ function platformName() {
  * macOS 包未签名未 notarize，本项目暂不支持（Chromix 上游有提供）。
  *
  * 资产名与上游 release 一一对应（用 gh api 核对，别照抄旧项目的命名）：
- *   v157.0.8103.78 → chromix-win-x64.zip / chromix-linux-x64.zip
+ *   v159.0.8154.58 → chromix-win-x64.zip / chromix-linux-x64.zip
  * 同一 tag 下不同平台可能对应不同源码 SHA 与构建任务，这是上游的既定做法。
  * @returns {string|null} null 表示该平台不提供
  */
@@ -2321,16 +2296,7 @@ function migrateAwayLegacyEngine() {
   if (preinstalledDir()) return { ok: true, removed: [] }; // Docker：镜像层不能动
   const base = installDir(DEFAULT_ENGINE); // 根目录
   const want = ENGINES[DEFAULT_ENGINE].version;
-  let v = "";
-  try {
-    v = fs.readFileSync(path.join(base, "version.txt"), "utf8").trim();
-  } catch {}
-  if (!v) return { ok: true, removed: [] }; // 没装 / 读不到 → 无从判断，不动
-  if (v === want) return { ok: true, removed: [] }; // 正是当前内核 → 绝不能删
-
-  // 到这里根目录里确定是「非当前内核的旧版本」。先找出它属于哪个已知内核，
-  // 让日志能说清删的是什么（便于用户对照备份/反馈）。
-  const owner = Object.values(ENGINES).find((e) => e.version === v);
+  const removed = [];
 
   // 先看有没有正在跑的指纹上下文：有就别删（删了会断掉正在跑的任务的文件句柄）。
   if (fpContextActive() > 0) {
@@ -2341,15 +2307,42 @@ function migrateAwayLegacyEngine() {
     };
   }
 
+  // 2027-01-02：旧备用内核 fp150 已彻底移除，顺带清理可能残留的子目录 / 暂存 / 分片目录。
+  for (const staleDir of [
+    path.join(base, "fp150"),
+    `${sp.resolve("fingerprint-chromium-staging")}-fp150`,
+    sp.resolve("fp-download-staged-fp150"),
+  ]) {
+    try {
+      if (fs.existsSync(staleDir)) {
+        fs.rmSync(staleDir, { recursive: true, force: true });
+        removed.push(staleDir);
+        logger.info(`迁移清理：已移除已弃用的旧内核 fp150 残留目录 ${staleDir}`);
+      }
+    } catch (e) {
+      logger.warn(`迁移清理：无法删除旧内核 fp150 残留 ${staleDir}（${e.message}）`);
+    }
+  }
+
+  let v = "";
+  try {
+    v = fs.readFileSync(path.join(base, "version.txt"), "utf8").trim();
+  } catch {}
+  if (!v) return { ok: true, removed }; // 没装 / 读不到 → 无从判断，不动
+  if (v === want) return { ok: true, removed }; // 正是当前内核 → 绝不能删
+
+  // 到这里根目录里确定是「非当前内核的旧版本」。先找出它属于哪个已知内核，
+  // 让日志能说清删的是什么（便于用户对照备份/反馈）。
+  const owner = Object.values(ENGINES).find((e) => e.version === v);
+
   // 把 legacy 根目录挪到一边再删：比直接 rmSync 稳（rm 失败时用户数据还在，
   // 只是变成「一堆认不出的文件」，比「删一半删不动」好排查）。
   const stash = `${base}.legacy-${v}`;
-  const removed = [];
   try {
     fs.renameSync(base, stash);
   } catch (e) {
     logger.warn(`迁移清理：无法移走旧内核目录（${e.message}），跳过清理`);
-    return { ok: false, removed: [], reason: e.message };
+    return { ok: false, removed, reason: e.message };
   }
   try {
     fs.rmSync(stash, { recursive: true, force: true });
@@ -2359,7 +2352,7 @@ function migrateAwayLegacyEngine() {
     try {
       fs.renameSync(stash, base);
       logger.warn(`迁移清理：删除旧内核残留失败（${e.message}），已还原，未影响当前使用`);
-      return { ok: false, removed: [], reason: `删除失败已还原: ${e.message}` };
+      return { ok: false, removed, reason: `删除失败已还原: ${e.message}` };
     } catch (e2) {
       logger.error(`迁移清理：还原也失败（${e2.message}），旧内核残留留在 ${stash}`);
       removed.push(stash);
@@ -2543,7 +2536,7 @@ async function checkUpdate() {
 /* ---------------- 启动参数 ---------------- */
 
 /**
- * 环境拟真浏览器的启动参数（Chromix 157）。
+ * 环境拟真浏览器的启动参数（Chromix 159）。
  *
  * 注意**不要**在这里设 UA：UA 必须由 --fingerprint 的种子统一生成，
  * 再叠加一层我们自己的 UA 就会退化成「应用层硬改」那条死路（CH 对不上）。

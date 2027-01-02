@@ -1327,8 +1327,7 @@ checkTrue(
     /singleEngineOnly:\s*true/.test(gcSrcFp2) &&
     /singleEngineOnly:\s*true/.test(mockSrcFp2) &&
     /singleEngineOnly:\s*boolean/.test(typesSrcFp2) &&
-    /singleEngineOnly:\s*fp\.singleEngineOnly !== false/.test(browserSrcFp2) &&
-    /label="只保留单个内核"/.test(fpPanelSrc2),
+    /singleEngineOnly:\s*fp\.singleEngineOnly !== false/.test(browserSrcFp2),
   "默认值/类型/读取任一处不一致 → 旧配置读到 undefined 会误判成「关」，切换后两个内核都留着"
 );
 checkTrue(
@@ -1338,15 +1337,17 @@ checkTrue(
   "写成 === true → 旧配置读到 undefined 会误判成「关」，切换后两个内核都留着"
 );
 checkTrue(
-  "UI 切换内核走 setFingerprintEngine IPC（主进程才能卸载旧内核 + 触发下载）",
-  // ⚠️ 钉的是**内核卡片组的点击回调**，不是 onSwitchEngine 函数体内有没有那个调用 ——
-  //    函数在但卡片没接上，一样是坏的（旧内核会留在磁盘上且新内核不会自动下载）。
-  // 0.14.7 内核选择从 SelectField 改成卡片组（role=radio），锚点随之改成 onClick。
-  /onClick=\{\(\) => \{[\s\S]{0,100}?void onSwitchEngine\(e\.key\)/.test(fpPanelSrc2) &&
-    /api\.setFingerprintEngine\(key\)/.test(fpPanelSrc2) &&
-    // 不能只 patch 配置
-    !/void patch\(\{ engine: e\.key \}\)/.test(fpPanelSrc2),
-  "只改配置 → 旧内核目录留在磁盘上（500MB），且新内核不会自动下载"
+  "【单内核】设置页不再渲染双内核切换卡片与冗余「只保留单个内核」开关",
+  (() => {
+    const fpPanelCode = fpPanelSrc2.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    return (
+      !/fp-engine-card/.test(fpPanelCode) &&
+      !/fp150/.test(fpPanelCode) &&
+      !/label="只保留单个内核"/.test(fpPanelCode) &&
+      /fp-download-staged-fp150/.test(fpSrc2)
+    );
+  })(),
+  "fp150 已彻底移除；界面不得残留双内核开关，且启动迁移需清理旧 fp150 残留"
 );
 checkTrue(
   "app:setFingerprintEngine 拒绝不可用内核与 Docker 预装（不假装成功）",
@@ -1363,9 +1364,11 @@ checkTrue(
   "失败也落盘 → 配置说已切换而实际没切，两者不一致且再没人纠正"
 );
 checkTrue(
-  "设置页有「只保留单个内核」开关",
-  /label="只保留单个内核"/.test(fpPanelSrc2) && /patch\(\{ singleEngineOnly: v \}\)/.test(fpPanelSrc2),
-  "没有开关 → 用户想两个都留着（随时切换）做不到"
+  "【单内核】migrateAwayLegacyEngine 清理旧 fp150 子目录与暂存残留",
+  /path\.join\(base,\s*"fp150"\)/.test(fpSrc2) &&
+    /fingerprint-chromium-staging"\)-fp150|`\$\{sp\.resolve\("fingerprint-chromium-staging"\)\}-fp150`/.test(fpSrc2) &&
+    /sp\.resolve\("fp-download-staged-fp150"\)/.test(fpSrc2),
+  "缺少旧 fp150 残留清理 → 历史用户磁盘可能残留约 500MB 旧内核文件"
 );
 
 // —— 定期收取积分：支持「每隔 N 天」与「每天定时」两种节奏（2026-10-06）——
@@ -2527,22 +2530,20 @@ checkTrue(
     /const PINNED_VERSION = ENGINES\[DEFAULT_ENGINE\]\.version/.test(fpSrc)
 );
 checkTrue(
-  "【多内核】About 页列出两个内核且版本与 ENGINES 一致（别停在陈旧版本号）",
+  "【单内核】About 页列出 Chromix（与 ENGINES 一致）并将 fingerprint-chromium 标为已弃用",
   (() => {
     const about = fs.readFileSync(
       path.join(ROOT, "src-renderer", "src", "views", "About.tsx"),
       "utf8"
     );
-    // 两个 repo 都要出现
-    if (!/xiaozhou26\/Chromix/.test(about)) return false;
-    if (!/adryfish\/fingerprint-chromium/.test(about)) return false;
-    // 两个版本号都要与 ENGINES 对上
+    const urls = new Set(about.match(/https:\/\/[^\s"'`)]+/g) || []);
+    if (!urls.has("https://github.com/xiaozhou26/Chromix")) return false;
+    if (!urls.has("https://github.com/adryfish/fingerprint-chromium")) return false;
     const cv = /chromix:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/.exec(fpSrc);
-    const fv = /fp150:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/.exec(fpSrc);
-    if (!cv || !fv) return false;
-    return about.includes(cv[1]) && about.includes(fv[1]);
+    if (!cv || !about.includes(cv[1])) return false;
+    return /fingerprint-chromium（adryfish）[\s\S]{0,360}?deprecated:\s*true/.test(about);
   })(),
-  "About 页版本号与 ENGINES 漂移 → 用户按 About 核对下载物，号对不上会以为装错了内核"
+  "About 页 Chromix 版本需与 ENGINES 对齐，且 fingerprint-chromium 须标 deprecated: true"
 );
 checkTrue(
   "browser.js 每次读配置时同步内核（唯一保证 engine 与配置一致的地方）",
@@ -2551,18 +2552,15 @@ checkTrue(
   "少了同步 → 用户选了 fp150、界面也变了，但 openContext 仍用默认 chromix（无报错、结果不对，最难自查）"
 );
 checkTrue(
-  "README 的默认内核与 ENGINES 一致（0.14.6 起默认为 Chromix，不是 fp150）",
+  "README 的默认内核与 ENGINES 一致（Chromix 单内核）",
   (() => {
     const rd = require("fs").readFileSync(path.join(ROOT, "README.md"), "utf8");
     const cv = /chromix:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/.exec(fpSrc);
-    const fv = /fp150:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/.exec(fpSrc);
-    if (!cv || !fv) return false;
-    // 两个版本号都要出现在 README，且默认内核必须写的是 chromix
-    if (!rd.includes(cv[1]) || !rd.includes(fv[1])) return false;
+    if (!cv || !rd.includes(cv[1])) return false;
     const defLine = (rd.match(/本软件默认使用[^\n]*/) || [""])[0];
     return /Chromix/.test(defLine) && /xiaozhou26\/Chromix/.test(defLine);
   })(),
-  "README 还写着「默认使用 fingerprint-chromium 150」→ 与代码（默认 chromix）矛盾，用户会以为装错了内核"
+  "README 与代码（默认 Chromix）矛盾，用户会以为装错了内核"
 );
 checkTrue(
   "README 的上游链接均指向真实仓库（防止文档腐坏）",
@@ -2571,14 +2569,9 @@ checkTrue(
     // 提取 README 里的全部 URL 做精确匹配（子串判断会被 evil.com/?x=github.com 绕过，CodeQL js/incomplete-url-substring-sanitization）
     const norm = (u) => u.replace(/[.,;:)\]）》」』]+$/u, "").replace(/\/+$/, "");
     const urls = new Set((rd.match(/https?:\/\/[^\s)\]）》」』>]+/g) || []).map(norm));
-    // 两个上游仓库 + fp150 的缺陷追踪 issue，三者缺一文档就不可信
-    return (
-      urls.has("https://github.com/xiaozhou26/Chromix") &&
-      urls.has("https://github.com/adryfish/fingerprint-chromium") &&
-      urls.has("https://github.com/adryfish/fingerprint-chromium/issues/94")
-    );
+    return urls.has("https://github.com/xiaozhou26/Chromix");
   })(),
-  "上游链接缺失 → 用户找不到 issue #94，也就看不到 fp150 为何不可选"
+  "README 缺少 Chromix 上游仓库链接"
 );
 
 // ====================== 【0.14.6】更新日志渲染 ======================
@@ -2777,36 +2770,31 @@ checkTrue(
   "不排除 → 装了 150 再切回 154 时被误报「存在多个版本」，判为不可用"
 );
 checkTrue(
-  "【多内核】两个内核都注册在 ENGINES 里，且 Chromix 是默认内核",
-  // fp150 必须留着（用户要求：等上游修好 bug 后开放自选）—— 不许删
-  /fp150:\s*\{/.test(fpSrc) &&
-    /adryfish\/fingerprint-chromium/.test(fpSrc) &&
-    /150\.0\.7871\.186/.test(fpSrc) &&
-    /xiaozhou26\/Chromix/.test(fpSrc) &&
-    /154\.0\.8037\.57/.test(fpSrc),
-  "删掉 fp150 → 等上游修好后没有代码可开；漏掉任一上游 → 用户选的与实际下载的不一致"
+  "【单内核】ENGINES 仅注册 Chromix，旧 fp150 配置自动回落 chromix",
+  (() => {
+    const fpMod = require(path.join(ROOT, "src", "fingerprint-browser.js"));
+    return (
+      Object.keys(fpMod.ENGINES).length === 1 &&
+      Boolean(fpMod.ENGINES.chromix) &&
+      !fpMod.ENGINES.fp150 &&
+      fpMod.normalizeEngine("fp150") === "chromix" &&
+      /xiaozhou26\/Chromix/.test(fpSrc) &&
+      /154\.0\.8037\.57/.test(fpSrc)
+    );
+  })(),
+  "fp150 必须从 ENGINES 移除，且旧配置 engine:'fp150' 须静默回落至 chromix"
 );
 checkTrue(
-  "【多内核】fp150 当前标记为不可用且带已知缺陷原因（UI 要原样展示给用户）",
-  /fp150:[\s\S]{0,900}?available:\s*false/.test(fpSrc) &&
-    /unavailableReason:/.test(fpSrc) &&
-    /issue #94/.test(fpSrc),
-  "available 忘了置 false → 用户能选中会崩溃的内核；没有 reason → 用户看到禁用项却不知道为什么"
-);
-checkTrue(
-  "【多内核】两个上游的 tag 规则相反（Chromix 带 v 前缀 / fp150 不带），都封装在 ENGINES 里",
+  "【单内核】Chromix tag 规则封装在 ENGINES 里（带 v 前缀，不写死在拼接处）",
   /tag:\s*\(v\)\s*=>\s*`v\$\{v\}`/.test(fpSrc) &&
-    /tag:\s*\(v\)\s*=>\s*`\$\{v\}`/.test(fpSrc) &&
     !/releases\/download\/v\$\{/.test(fpSrc),
-  "tag 前缀写死 → 换内核时对另一个上游直接 404（tag 格式相反，静默失败）"
+  "tag 前缀写死会破坏 ENGINES 封装"
 );
 checkTrue(
-  "【多内核】两个上游的资产名规则相反（Chromix 不含版本 / fp150 内嵌版本+build编号）",
+  "【单内核】Chromix 资产名规则封装在 ENGINES 里",
   /"chromix-win-x64\.zip"/.test(fpSrc) &&
-    /"chromix-linux-x64\.zip"/.test(fpSrc) &&
-    /ungoogled-chromium_\$\{v\}-1\.1_windows_x64\.zip/.test(fpSrc) &&
-    /ungoogled-chromium-\$\{v\}-1-x86_64_linux\.tar\.xz/.test(fpSrc),
-  "资产名照抄另一个上游 → 下载 404，用户装不上"
+    /"chromix-linux-x64\.zip"/.test(fpSrc),
+  "资产名规则缺失 → release 下载 404"
 );
 checkTrue(
   "资产名按平台区分（Windows/Linux 各自映射），macOS 明确不支持",
@@ -4592,11 +4580,17 @@ checkTrue(
 );
 // 多内核后两个上游都在分发，必须都出现在第三方声明里（Chromix 是默认，fp150 备用）。
 checkTrue(
-  "THIRD_PARTY_NOTICES.md 同时声明两个上游（Chromix 默认 + fp150 备用）",
-  /xiaozhou26\/Chromix|### fingerprint-chromium —/.test(
-    fs.readFileSync(noticesPath, "utf8")
-  ) && /150\.0\.7871\.186/.test(fs.readFileSync(noticesPath, "utf8")),
-  "只声明默认内核 → 用户换成 fp150 后，许可证声明与实际分发的二进制不符（合规问题）"
+  "THIRD_PARTY_NOTICES.md 声明 Chromix 并标明旧 fingerprint-chromium 已弃用",
+  (() => {
+    const t = fs.readFileSync(noticesPath, "utf8");
+    const urls = new Set(t.match(/https:\/\/[^\s"'`)]+/g) || []);
+    return (
+      urls.has("https://github.com/xiaozhou26/Chromix") &&
+      urls.has("https://github.com/adryfish/fingerprint-chromium") &&
+      /fingerprint-chromium — 150\.0\.7871\.186（已弃用/.test(t)
+    );
+  })(),
+  "第三方声明需列明 Chromix 并将已移除的 fingerprint-chromium 标为已弃用"
 );
 // docker 文档里的「锁定版本」示例必须等于当前版本号。
 // 这几处是用户会照抄的操作指引，示例停在历史版本会让人以为最新版只能回退。
@@ -7945,25 +7939,27 @@ console.log("\n【R】0.14.0 新功能（内核升级 + 后台 staging + 停止�
 
 // 内核版本：2026-10-05 从 adryfish/fingerprint-chromium 150 换成 xiaozhou26/Chromix 154，
 // 2026-10-27 再升到 Chromix 155.0.8059.79（上游修了启动时区同步 / PNG 导出 / FromUtf8）。
-// 2026-11-29 再升到 Chromix 157.0.8103.78（上游 2026-11-20 发布，用户要求更新到最新版）。
+// 2026-11-29 再升到 Chromix 157.0.8103.78，2027-01-02 升到 Chromix 159.0.8154.58（2026-12-20 发布）。
 // 守卫改成「断言具体版本」而不是「断言等于某个可变量」——升级时故意让它变红，
 // 逼着同步 Dockerfile / THIRD_PARTY_NOTICES / UI 文案（这四处漂移会 404 或误导用户）。
 // 2026-10-06 起是两个内核并存（用户要求保留 fp150 备用，等上游修 bug 后开放自选）。
 const fpSrcR = fpbSrc; // 同一份源码，前面 2426 行已读
 checkTrue(
-  "默认内核为 Chromix 157.0.8103.78（2026-10-05 从 fp-chromium 150 换、10-27 升 155、11-29 升 157，理由见 fingerprint-browser.js 注释）",
-  /version:\s*"157\.0\.8103\.78"/.test(fpSrcR) &&
+  "默认内核为 Chromix 159.0.8154.58（2026-10-05 从 fp-chromium 150 换、10-27 升 155、11-29 升 157、2027-01-02 升 159）",
+  /version:\s*"159\.0\.8154\.58"/.test(fpSrcR) &&
     /repo:\s*"xiaozhou26\/Chromix"/.test(fpSrcR) &&
     /const DEFAULT_ENGINE = "chromix"/.test(fpSrcR) &&
     // label 是用户可见文案（设置页内核名），必须跟着主版本走 —— 11-29 升 157 时漏改过
-    /label:\s*"Chromix 157"/.test(fpSrcR),
+    /label:\s*"Chromix 159"/.test(fpSrcR),
   fpSrcR.match(/chromix:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/)?.[1] || "(未匹配)"
 );
 checkTrue(
-  "备用内核 fp150 的版本与 repo 未被改动（用户要求：保留旧的，等上游修 bug）",
-  /version:\s*"150\.0\.7871\.186"/.test(fpSrcR) &&
-    /repo:\s*"adryfish\/fingerprint-chromium"/.test(fpSrcR),
-  fpSrcR.match(/fp150:\s*\{[\s\S]{0,400}?version:\s*"([^"]+)"/)?.[1] || "(未匹配)"
+  "旧备用内核 fp150 已从 ENGINES 移除，旧配置自动回落至 chromix",
+  (() => {
+    const fpModR = require(path.join(ROOT, "src", "fingerprint-browser.js"));
+    return !fpModR.ENGINES.fp150 && fpModR.normalizeEngine("fp150") === "chromix";
+  })(),
+  "ENGINES 仍残留 fp150 或 normalizeEngine 未回落至 chromix"
 );
 
 // 自适应并发 4..16
@@ -8172,26 +8168,22 @@ checkTrue(
 // 设置文案
 const fpPanelR = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "components", "FingerprintBrowserPanel.tsx"), "utf8");
 checkTrue(
-  "「启用环境拟真浏览器」文案跟随所选内核（多内核后不能写死单一上游名）",
-  // 2026-10-06：文案改成按 currentEngineKey 动态取 repo，写死会让切到 fp150 后
-  // 标签仍显示 Chromix（用户看到「已切到 150」但界面写着 Chromix，且 About 链接也错）
-  /currentEngineKey === "fp150" \? "adryfish\/fingerprint-chromium" : "xiaozhou26\/Chromix"/.test(
-    fpPanelR
-  ) && /label=\{`启用环境拟真浏览器/.test(fpPanelR),
-  "写死单一上游名 → 切换内核后界面文案仍是另一个内核的名字"
+  "「启用环境拟真浏览器」文案直指 Chromix 单内核",
+  (() => {
+    const fpPanelCodeR = fpPanelR.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    return (
+      /label="启用环境拟真浏览器（xiaozhou26\/Chromix）"/.test(fpPanelCodeR) &&
+      !/fp150/.test(fpPanelCodeR)
+    );
+  })(),
+  "单内核收口后不应再出现 fp150 文案分支"
 );
 checkTrue(
-  "设置页有内核选择卡片组，且不可用内核是 disabled 而不是隐藏",
-  // 0.14.7 从下拉改成卡片组（role=radio）：下拉混在「拟真种子 / CPU 核数 /
-  // 操作系统 / 镜像源」里看不出来「这是切内核」，用户反馈找不到切换。
-  // 语义不变：两个内核都要列出来，不可用的**灰显 + disabled**，不是隐藏。
-  /role="radiogroup"[\s\S]{0,80}aria-label="环境拟真内核选择"/.test(fpPanelR) &&
-    // 0.14.7 是 disabled={blocked}；2026-11-04 加了「停用内置内核」后变成 blocked || off，
-    // 两种写法都必须拦住「不可选的内核还能点」。
-    /disabled=\{blocked(?: \|\| off)?\}/.test(fpPanelR) &&
-    /const blocked = !e\.available/.test(fpPanelR) &&
-    /theme-card fp-engine-card/.test(fpPanelR),
-  "隐藏不可用内核 → 用户以为没这个内核，看不到「修好就能用」；不 disabled → 用户能选中会崩的"
+  "设置页已移除双内核选择卡片与「只保留单个内核」冗余开关",
+  !/aria-label="环境拟真内核选择"/.test(fpPanelR) &&
+    !/theme-card fp-engine-card/.test(fpPanelR) &&
+    !/只保留单个内核/.test(fpPanelR),
+  "单内核模式下仍残留双内核 UI 会误导用户"
 );
 checkTrue(
   "设置页有「取消普通浏览器兜底」开关，且未启用指纹时禁用",
@@ -8203,15 +8195,9 @@ checkTrue(
   "允许在未启用指纹时勾选 → 一勾就必然报错，等于给用户挖坑"
 );
 checkTrue(
-  "不可用内核的原因由主进程原样下发并展示（前端不自己编措辞）",
-  /unavailableReason/.test(fpPanelR) && /unavailableReason:/.test(fpbSrc),
-  "前端自己写原因 → 与实测结论漂移，用户被误导"
-);
-checkTrue(
-  "主进程下发内核清单（engines），UI 有回落（接口异常时不能让下拉空掉）",
-  /engines: engineCatalog\(\)/.test(fpbSrc) &&
-    /st\?\.engines && st\.engines\.length/.test(fpPanelR),
-  "没下发 → 设置页无法选择；没回落 → 下拉空掉，用户以为功能坏了且回不到默认内核"
+  "主进程仍下发内核清单（engines），兼容既有状态结构",
+  /engines: engineCatalog\(\)/.test(fpbSrc),
+  "缺少 engines 字段会破坏旧状态消费方"
 );
 // 上游换 Chromix 时最容易漏的一类：flag 命名整套变了（--timezone → --fingerprint-timezone、
 // --accept-lang/--lang → --fingerprint-locale）。少改一个 → 参数被静默忽略
@@ -11136,6 +11122,22 @@ checkTrue(
     /html\[data-preset="opaque"\]\s*\{[\s\S]{0,400}?--color-accent:\s*var\(--accent/.test(css),
     "不桥接 --color-accent 时，用户在个性化页切换主题色后 Astryx 控件仍停留在固定蓝色"
   );
+  {
+    const aboutAstryx = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "views", "About.tsx"), "utf8");
+    const noticesAstryx = fs.readFileSync(path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "utf8");
+    const aboutUrls = new Set(aboutAstryx.match(/https:\/\/[^\s"'`)]+/g) || []);
+    const noticesUrls = new Set(noticesAstryx.match(/https:\/\/[^\s"'`)]+/g) || []);
+    checkTrue(
+      "关于页与第三方声明均包含 Astryx（@astryxdesign/core 0.7.28）",
+      /@astryxdesign\/core/.test(aboutAstryx) &&
+        /0\.7\.28/.test(aboutAstryx) &&
+        aboutUrls.has("https://github.com/meta/astryx") &&
+        /@astryxdesign\/core/.test(noticesAstryx) &&
+        /0\.7\.28/.test(noticesAstryx) &&
+        noticesUrls.has("https://github.com/meta/astryx"),
+      "About.tsx 或 THIRD_PARTY_NOTICES.md 缺少 Astryx 条目/版本号/上游链接"
+    );
+  }
   checkTrue(
     "深色模式下液态玻璃按钮锁定深色 --glass-tint 与亮色文字（防半透明容器误判黑字）",
     /:root\[data-theme="dark"\] \[data-glass-host\]\s*\{[\s\S]{0,120}?--glass-tint:/.test(css) &&
@@ -11150,6 +11152,8 @@ checkTrue(
   const gaHostsSrc = fs.readFileSync(path.join(ROOT, "src", "fast-hosts.js"), "utf8");
   const gaUpdSrc = fs.readFileSync(path.join(ROOT, "src", "app-update.js"), "utf8");
   const gaFpSrc = fs.readFileSync(path.join(ROOT, "src", "fingerprint-browser.js"), "utf8");
+  const gaFpMod = require(path.join(ROOT, "src", "fingerprint-browser.js"));
+  const gaFpMirrorSet = new Set(Array.isArray(gaFpMod.MIRROR_PREFIXES) ? gaFpMod.MIRROR_PREFIXES : []);
   const gaPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   checkTrue(
     "GitHub 加速下载优化：多源 aria2 + 低速 32K + fast-hosts 多源 + 吞吐排序 + 并发竞速探测",
@@ -11167,8 +11171,8 @@ checkTrue(
       /STALL_MIN_BPS\s*=\s*32 \* 1024/.test(gaUpdSrc) &&
       /require\("\.\/fast-hosts"\)/.test(gaUpdSrc) &&
       /function scoreMirror\(/.test(gaFpSrc) &&
-      gaFpSrc.includes("edgeone.gh-proxy.org") &&
-      gaFpSrc.includes("hk.gh-proxy.org") &&
+      gaFpMirrorSet.has("https://edgeone.gh-proxy.org/") &&
+      gaFpMirrorSet.has("https://hk.gh-proxy.org/") &&
       fs.existsSync(path.join(ROOT, "scripts", "test-github-accel.js")) &&
       gaPkg.scripts["test:github-accel"] === "node scripts/test-github-accel.js",
     "任一加速关键环节缺失将导致部分地区弱网下重现卡慢/单源挂死/优选 IP 静默失效"
@@ -11206,6 +11210,28 @@ checkTrue(
 }
 
 /* ============ 汇总 ============ */
+{
+  const nsisPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const nsisNsh = fs.readFileSync(path.join(ROOT, "build", "installer.nsh"), "utf8");
+  const nsisCode = nsisNsh.replace(/^\s*;.*$/gm, "");
+  const nsisAfterPack = fs.readFileSync(path.join(ROOT, "scripts", "afterPack.js"), "utf8");
+  checkTrue(
+    "NSIS 安装器加固：仅所有用户安装 + 清单化安全卸载（无 RMDir /r $INSTDIR）+ 非空目录自动建空子目录",
+    nsisPkg.build.nsis.perMachine === true &&
+      nsisPkg.scripts["test:nsis"] === "node scripts/test-nsis-installer.js" &&
+      fs.existsSync(path.join(ROOT, "scripts", "install-manifest.js")) &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-nsis-installer.js")) &&
+      /writeInstallManifest\(context\.appOutDir\)/.test(nsisAfterPack) &&
+      /!macro customRemoveFiles/.test(nsisCode) &&
+      /!macro customPageAfterChangeDir/.test(nsisCode) &&
+      /Function EnsureSafeInstDir/.test(nsisCode) &&
+      /Function un\.IsProtectedDir/.test(nsisCode) &&
+      /Function un\.IsSafeRelPath/.test(nsisCode) &&
+      !/RMDir\s+\/r\s+"?\$INSTDIR/i.test(nsisCode),
+    "缺少 perMachine / 清单卸载 / 安全目录保护，或残留 RMDir /r $INSTDIR 会误删用户目录"
+  );
+}
+
 console.log(`\n${"=".repeat(46)}`);
 console.log(`结果: ${pass} 通过 / ${fail} 失败`);
 console.log("=".repeat(46));

@@ -43,11 +43,19 @@ function compareVersion(a, b) {
   return 0;
 }
 
+const DEPRECATED_HOSTS = new Set(["rewards.zefeng.dpdns.org"]);
+
 function isDeprecatedMirror(value) {
   const key = String(value == null ? "" : value).trim().toLowerCase();
   if (!key) return false;
-  return DEPRECATED_MIRRORS.some((d) => key === d || key === `${d}/`) ||
-    key.startsWith("https://rewards.zefeng.dpdns.org");
+  if (DEPRECATED_MIRRORS.some((d) => key === d || key === `${d}/`)) return true;
+  try {
+    const parsed = new URL(key);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      DEPRECATED_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**

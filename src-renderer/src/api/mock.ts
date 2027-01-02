@@ -754,24 +754,13 @@ export function createMockApi(): ElectronApi {
       engines: [
         {
           key: "chromix",
-          label: "Chromix 157",
-          version: "157.0.8103.78",
+          label: "Chromix 159",
+          version: "159.0.8154.58",
           available: true,
           unavailableReason: "",
-          notes: "默认内核。canvas / WebGL / 时区语言伪装完整，实测零崩溃。",
+          notes: "默认且唯一内置内核。canvas / WebGL / 时区语言伪装完整，Windows/Linux x64 均过上游门禁。",
           installed: mockFpReady,
           default: true,
-        },
-        {
-          key: "fp150",
-          label: "fingerprint-chromium 150",
-          version: "150.0.7871.186",
-          available: false,
-          unavailableReason:
-            "存在已知崩溃缺陷：开启 canvas 伪装时，页面读取像素（getImageData / WebGL readPixels）会导致浏览器渲染进程崩溃（上游 issue #94，暂无补丁）。项目每天访问的登录与 Bing 页面正落在触发路径上，可能出现随机闪退。",
-          notes: "旧内核，备用保留。等上游修好 canvas 崩溃后开放选择。",
-          installed: false,
-          default: false,
         },
       ],
       // 预览模式按桌面版（运行时下载）呈现；Docker 版由真实后端返回 preinstalled: true

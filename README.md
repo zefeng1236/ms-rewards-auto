@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%C2%B7%20Docker-0078d4)](https://github.com/zefeng1236/ms-rewards-auto)
 [![License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MITNC--1.1-orange)](LICENSE)
 
-**当前版本：V0.19.1（正式版）** · [下载安装包](https://github.com/zefeng1236/ms-rewards-auto/releases) · [Docker 部署](docker/README.md) · [完整更新日志](CHANGELOG.md)
+**当前版本：V0.19.2（正式版）** · [下载安装包](https://github.com/zefeng1236/ms-rewards-auto/releases) · [Docker 部署](docker/README.md) · [完整更新日志](CHANGELOG.md)
 
 基于 Electron 44 + Playwright，提供多账户隔离、环境拟真浏览器、液态玻璃图形界面与定时自动运行；同时提供 **Docker / Web 版**（kasmVNC 图形栈 + HTTPS + Passkey），可在无桌面环境的服务器上运行。
 
@@ -25,7 +25,7 @@
 
 | | 特性 | 说明 |
 |---|---|---|
-| 🧬 | **环境拟真浏览器** | 双内核可自选（[Chromix 157](https://github.com/xiaozhou26/Chromix) / [fingerprint-chromium 150](https://github.com/adryfish/fingerprint-chromium)），见下方[专节](#-默认浏览器环境拟真浏览器) |
+| 🧬 | **环境拟真浏览器** | [Chromix 159](https://github.com/xiaozhou26/Chromix) 单内核，见下方[专节](#-默认浏览器环境拟真浏览器) |
 | 👥 | **多账户隔离** | 每个账户独立的 `storage/accounts/<id>/` 目录（配置、登录态、Cookie、浏览器 profile），互不干扰 |
 | 🖥 | **液态玻璃 GUI** | React + TypeScript 重写的全新界面：毛玻璃质感、壁纸环境色自适应、主题色可换 |
 | 🧭 | **首次启动向导** | 欢迎（多语言）→ 协议 → 风险告知 → 个性化设置，四步完成初始配置 |
@@ -40,28 +40,9 @@
 
 ## 🧬 默认浏览器：环境拟真浏览器
 
-本软件默认使用 **[Chromix](https://github.com/xiaozhou26/Chromix)** —— 一个 231 个 patch 的指纹一致性 Chromium，当前钉定版本 **157.0.8103.78**。canvas / WebGL / 时区语言伪装完整，实测在登录与 Bing 目标域零崩溃。
+本软件默认使用 **[Chromix](https://github.com/xiaozhou26/Chromix)** —— 一个 278 个 patch（Windows x64；Linux x64 为 272 个）的指纹一致性 Chromium，当前钉定版本 **159.0.8154.58**。canvas / WebGL / 时区语言伪装完整，Windows x64 与 Linux x64 均通过上游原生门禁。
 
-自 **0.14.6** 起支持**双内核并存**，可在「环境拟真浏览器」面板自选、分别安装与卸载：
-
-| 内核 | 版本 | 状态 | 说明 |
-|---|---|---|---|
-| **[Chromix](https://github.com/xiaozhou26/Chromix)** | 157.0.8103.78 | ✅ 默认可用 | 活跃维护，实测零崩溃 |
-| **[fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)** | 150.0.7871.186 | ⚠️ 可见但暂不可选 | 由 [@adryfish](https://github.com/adryfish) 维护（基于 [Ungoogled Chromium](https://github.com/ungoogled-software/ungoogled-chromium)）。存在已知崩溃缺陷，见下 |
-
-> 💡 两个内核均由个人开发者无偿维护。如果它们对你有用，欢迎去点个 **Star** 支持上游：
-> [xiaozhou26/Chromix](https://github.com/xiaozhou26/Chromix) · [adryfish/fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)
-
-<details>
-<summary><b>fingerprint-chromium 150 为何暂不可选（点开查看）</b></summary>
-
-开启 canvas 伪装时，页面调用 `getImageData`、WebGL `readPixels` 读回像素会让渲染进程 `SIGSEGV` 崩溃（PC 固定在 `chromium+0xf2da5fb`，fault addr 是 tagged V8 heap 指针）。
-
-崩溃有**概率性**，单次测试不作数 —— 本项目每天真实访问的目标域（登录、领取、搜索）正好落在触发路径上，会出现随机闪退。
-
-追踪中：[adryfish/fingerprint-chromium#94](https://github.com/adryfish/fingerprint-chromium/issues/94)。上游修好后，把代码里的 `available` 置为 `true` 即可开放选择，无需其他改动。
-
-</details>
+> 💡 本软件现已全面收口为 Chromix 单内核；早期使用的 [adryfish/fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium) 已彻底移除，仅在「关于」页作为已弃用项目保留致谢。如果 Chromix 对你有用，欢迎去点个 **Star** 支持上游：[xiaozhou26/Chromix](https://github.com/xiaozhou26/Chromix)。
 
 它在本软件中是这样工作的：
 
@@ -71,7 +52,7 @@
 | **与系统浏览器完全隔离** | 不继承系统 Edge / Chrome 的任何数据与特征 |
 | **首次启动自动下载** | 约 202MB，多连接分片并发（4~16 线程自适应）+ GitHub hosts 优选 IP + 镜像源自动测速切换，下载完成校验官方 sha256 |
 | **后台静默升级** | 新版本先下载到独立 staging 目录，等没有任务在使用旧内核时才切换，替换过程不影响正在执行的任务 |
-| **内核自选与卸载** | 两个内核可分别安装、切换、卸载；默认开启「只保留单个内核」，切换时自动卸载旧的（各占约 500MB），关掉才能两个常驻随时切 |
+| **安装与卸载** | 首次使用按需下载安装，可在设置页检查更新、重新下载或一键卸载 |
 | **普通 Chromium 回落** | 可随时在「软件设置 → 浏览器」切回 Playwright 自带 Chromium，不影响登录与任务 |
 
 <details>
@@ -201,9 +182,9 @@ GUI 运行期间由主进程守护（每 30 秒巡检）；Docker / 服务器场
 | 层 | 技术 |
 | --- | --- |
 | **桌面框架** | Electron 44 · electron-builder 26（NSIS 安装包） |
-| **浏览器引擎** | [Chromix](https://github.com/xiaozhou26/Chromix) 157（默认）· [fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium) 150（备用，暂不可选）· playwright-core 1.45（普通 Chromium 回落） |
+| **浏览器引擎** | [Chromix](https://github.com/xiaozhou26/Chromix) 159（默认）· playwright-core 1.62（普通 Chromium 回落） |
 | **渲染层** | React 19 + TypeScript 5.9 + Vite 8 |
-| **UI 组件** | [@ttqtt/liquid-glass-react](https://www.npmjs.com/package/@ttqtt/liquid-glass-react)（液态玻璃质感） |
+| **UI 组件** | [Astryx](https://github.com/meta/astryx)（实心预设与基础组件）+ [liquid-glass](https://github.com/bilalgursen/liquid-glass)（WebGL2 液态玻璃） |
 | **样式** | CSS 设计 token + `backdrop-filter` 毛玻璃 + 壁纸环境色自适应，固定深色主题 |
 | **服务端（Docker / Web 版）** | Node.js 原生 HTTP + SSE，kasmVNC / noVNC 图形栈，HTTPS + Passkey |
 | **质量保障** | selfcheck 697 项自检守卫 + verify-pack 安装包核对 + TypeScript 严格模式，CI 三 job（verify / windows / docker） |

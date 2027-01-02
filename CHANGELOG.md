@@ -2,6 +2,36 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
+## 0.19.2
+
+发布日期：2027-01-02 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.2.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.2`（`latest` 同步推送）。
+
+本版加固 Windows NSIS 安装与卸载安全性，将默认环境拟真浏览器升级为 Chromix 159 并彻底移除旧 `fingerprint-chromium`（`fp150`），在「关于」页与第三方声明补充 Astryx 并刷新全部依赖版本，同时清零全部 28 条 Dependabot 与 3 条 CodeQL 安全告警。
+
+### NSIS 安装器安全加固
+
+- **清单化安全卸载（防误删用户目录）**：新增 `scripts/install-manifest.js` 并接入 `scripts/afterPack.js`，打包末期生成 UTF-16 LE 无 BOM 安装清单 `install-manifest.txt`（支持中文路径、子目录按深度倒序）；`build/installer.nsh` 通过 `customRemoveFiles` 彻底替换 `electron-builder` 默认的 `RMDir /r $INSTDIR`，逐项校验安全相对路径后仅删清单内文件、仅用非递归 `RMDir` 清理空子目录，并对盘符根目录、`Program Files`、`Windows`、`System32`、桌面/文档/`AppData` 等受保护目录硬拦截。
+- **默认且仅限为所有用户安装**：将 `package.json` 的 `build.nsis.perMachine` 设为 `true`，移除「仅为自己安装」选项。
+- **非空目录自动创建空子目录**：在 `customPageAfterChangeDir` 与静默 `customInit` 加入 `EnsureSafeInstDir`，用户若选了非空且非本软件既有目录，则自动在内部创建 `MS Rewards Auto`（冲突时递增 `(2)`、`(3)`...）；既有目录原地覆盖升级不受影响。
+- **真实编译沙盒回归**：新增 `scripts/test-nsis-installer.js`（`npm run test:nsis`），在 Windows 本机调用 `makensis.exe` 编译并沙盒执行安装与卸载校验（含越界 `../` 拦截、混合目录保留用户文件、纯净目录清空、无清单安全兜底）。
+
+### 环境拟真浏览器升级与单内核收口
+
+- **升级 Chromix 至 `159.0.8154.58`**：同步更新 `src/fingerprint-browser.js`、`docker/Dockerfile`、设置页、`mock.ts`、`types/index.ts` 与文档（Windows x64 278 patches / Linux x64 272 patches，均通过上游原生门禁；无头/无显卡场景改为按种子模拟真实显卡名而非 SwiftShader）。
+- **彻底移除旧备用内核 `adryfish/fingerprint-chromium`（`fp150`）**：收口为 Chromix 单内核，精简设置页双内核切换卡片与冗余「只保留单个内核」开关；旧配置 `engine: "fp150"` 自动无感回落至 `chromix`，启动迁移 `migrateAwayLegacyEngine()` 自动清理残留旧目录。
+
+### 「关于」页与第三方声明更新
+
+- 新增 **Astryx（`@astryxdesign/core` `0.7.28` / `@astryxdesign/cli` `0.7.28`）**、**`@ui-sdk/core` & `@ui-sdk/react`（`0.1.0-beta.13`）**、**`dingtalk-stream`（`2.1.5`）**、**`aria2-next`（`3.1.5`）**、**`Tailwind CSS` / `@tailwindcss/vite`（`4.3.5`）**。
+- 将已移除的 **`fingerprint-chromium（adryfish）`** 标为灰色 **「已弃用」** 标识（仅作历史致谢保留）。
+- 刷新 `Electron 44.10.0`、`Vite 8.4.6`、`@vitejs/plugin-react 6.1.1`、`electron-builder 26.15.3`、`React / React DOM 19.3.1` 及实际随包分发的间接依赖清单，并新增 `selfcheck.js` 守卫。
+
+### 安全告警清零（Dependabot 28 项 + CodeQL 3 项 + npm audit 2 项）
+
+- **依赖安全升级**：在兼容主版本内升级 `ws`（`8.23.4`）、`axios`（`1.23.0`）、`vite`（`8.4.6`）、`js-yaml`（`4.4.1`）、`cross-spawn`（`7.1.2`）、`domutils`（统一 `4.2.0`）、`tar`（`8.2.5`）、`minimatch`（`11.0.33`）、`@isaacs/nonrecursive-glob-match`（`1.1.15`）及各主版本 `semver`（`5.7.3` / `6.3.2` / `7.8.6`），`npm audit` 归零。
+- **打包兼容护栏**：在 `app-builder-lib` overrides 内显式回锁 `@electron/asar` → `minimatch@3.1.5`、`filelist` → `minimatch@5.1.9`，避免 `asar` 解包报错，并通过 `npm ls minimatch --all` 与 `asar.createPackageWithOptions` 冒烟实测。
+- **CodeQL 告警修复（3 条 High `js/incomplete-url-substring-sanitization`）**：`src/config-migrations.js` 改用 `new URL()` 严格校验 `hostname`；`scripts/selfcheck.js` 改为校验 `fingerprint-browser.js` 导出的 `MIRROR_PREFIXES` 集合精确成员；补充域名边界测试。
+
 ## 0.19.1
 
 发布日期：2027-01-01 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.1.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.1`（`latest` 同步推送）。

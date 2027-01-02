@@ -104,16 +104,23 @@ if (checkOnly) {
     lock.packages?.[""]?.version === expected,
     `${lock.packages?.[""]?.version} vs ${expected}`
   );
-  // ⚠️ 反向守卫：依赖条目的 version 绝不能等于项目版本号。
-  // 用「全局替换」bump lock 文件会把 531 个依赖版本一起改掉，
-  // 届时 `npm ci` 报 EUSAGE、Docker 构建直接失败（0.13.10 发版时踩过）。
-  const lockRaw = fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8");
-  const depVerMatches = (lockRaw.match(new RegExp(`"version":\\s*"${escapeRegExp(expected)}"`, "g")) || [])
-    .length;
+  // ⚠️ 反向守卫：第三方依赖条目不得被「全局替换」成项目版本号。
+  // 合法的第三方包若上游恰好与本项目同号（如 @stylexjs/*@0.19.2），其 resolved tarball
+  // URL 必然也以 `-<expected>.tgz` 结尾；被全局替换污染的条目其 resolved 与 version 会脱节。
+  const pollutedDeps = [];
+  for (const [pkgPath, entry] of Object.entries(lock.packages || {})) {
+    if (!pkgPath || !entry || entry.version !== expected) continue;
+    const resolved = String(entry.resolved || "");
+    if (!resolved || !resolved.endsWith(`-${expected}.tgz`)) {
+      pollutedDeps.push(`${pkgPath} (resolved=${resolved || "none"})`);
+    }
+  }
   add(
     "package-lock.json 依赖版本未被污染",
-    depVerMatches === 2,
-    `出现 ${depVerMatches} 处（应恰好 2 处：根 + packages[""]）`
+    pollutedDeps.length === 0,
+    pollutedDeps.length === 0
+      ? "第三方依赖 version 与 resolved 全部一致"
+      : `疑似被污染 ${pollutedDeps.length} 处：${pollutedDeps.slice(0, 3).join(", ")}`
   );
 
   const verSrc = fs.readFileSync(path.join(ROOT, "src-renderer", "src", "version.ts"), "utf8");

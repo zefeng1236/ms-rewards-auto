@@ -284,12 +284,9 @@ export interface AppConfig {
        *  true 时不再回落普通 Chromium：指纹浏览器不可用就让本轮任务报错停下。
        *  前提是 enable=true；Docker 版不生效（容器里只有镜像内置的指纹浏览器）。 */
       noFallback: boolean;
-      /** 环境拟真内核：chromix = Chromix 157（默认）；fp150 = adryfish
-       *  fingerprint-chromium 150（备用，当前不可选 —— 有 canvas 读像素崩溃缺陷，
-       *  上游 issue #94 暂无补丁）。保留是为了等上游修好后直接放开选择。 */
+      /** 环境拟真内核：仅内置 Chromix 159（旧 fp150 已移除，残留配置自动回落 chromix） */
       engine: string;
-      /** 只保留单个内核（默认 true）：开启时切换内核会自动卸载上一个，
-       *  避免两个内核各占 ~500MB 常驻磁盘。关掉才能两个同时留着、随时切换。 */
+      /** 历史兼容字段（保留默认 true） */
       singleEngineOnly: boolean;
       /** 拟真种子（32 位整数）；0 = 按账户 ID 自动派生，保证同账号长期稳定 */
       seed: number;

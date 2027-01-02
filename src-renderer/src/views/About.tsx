@@ -50,7 +50,7 @@ const DIRECT_DEPS: {
 }[] = [
   {
     name: "Electron",
-    version: "31.7.7",
+    version: "44.10.0",
     license: "MIT",
     desc: "跨平台桌面应用外壳，提供主进程 / 渲染进程与系统集成能力",
     url: "https://github.com/electron/electron",
@@ -77,58 +77,87 @@ const DIRECT_DEPS: {
     url: "https://github.com/facebook/react",
   },
   {
-    name: "@ttqtt/liquid-glass-react",
-    version: "0.0.2",
+    name: "Astryx（@astryxdesign/core）",
+    version: "0.7.28",
     license: "MIT",
-    desc: "旧版液态玻璃 UI 组件库；新版界面控件已全部改由 liquid-glass（bilalgursen）渲染，此项仅作致谢保留",
-    url: "https://github.com/Tsdsj/liquid-glass-react",
-    deprecated: true,
+    desc: "Meta 开源 React 设计系统与 StyleX 组件库；驱动「不透明」外观预设的全部实心控件，以及全局进度条、加载指示器、复选框与时间选择器",
+    url: "https://github.com/meta/astryx",
   },
   {
     name: "liquid-glass（bilalgursen）",
     version: "源码内置 · MIT",
     license: "MIT",
-    desc: "新液态玻璃 UI 组件库：WebGL2 玻璃引擎 + UI SDK 行为层，本版全部玻璃控件由它渲染",
+    desc: "新液态玻璃 UI 组件库：WebGL2 玻璃引擎 + UI SDK 行为层，本版全部液态玻璃控件由它渲染",
     url: "https://github.com/bilalgursen/liquid-glass",
   },
   {
-    // ⚠️ 两个内核都在分发范围（设置页可自选），一并列出。
-    // 版本号必须与 src/fingerprint-browser.js 的 ENGINES 一致（selfcheck 有守卫），
-    // 别写旧版本 —— 用户按这里的号去核对下载到的是不是同一个。
+    name: "@ui-sdk/core & @ui-sdk/react",
+    version: "0.1.0-beta.13",
+    license: "Apache-2.0",
+    desc: "liquid-glass 依赖的无障碍交互与组件行为原语层",
+    url: "https://github.com/vercel-labs/ui",
+  },
+  {
+    name: "dingtalk-stream",
+    version: "2.1.5",
+    license: "MIT",
+    desc: "钉钉 Stream 模式长连接 SDK，用于远程指令与状态推送",
+    url: "https://github.com/open-dingtalk/dingtalk-stream-sdk-nodejs",
+  },
+  {
+    name: "@ttqtt/liquid-glass-react",
+    version: "0.0.2",
+    license: "MIT",
+    desc: "旧版液态玻璃 UI 组件库；新版界面控件已全部改由 Astryx 与 liquid-glass（bilalgursen）渲染，此项仅作致谢保留",
+    url: "https://github.com/Tsdsj/liquid-glass-react",
+    deprecated: true,
+  },
+  {
+    // 当前唯一内置的环境拟真浏览器内核。
+    // 版本号必须与 src/fingerprint-browser.js 的 ENGINES.chromix 一致（selfcheck 有守卫）。
     name: "Chromix（fingerprint-chromium）",
-    version: "157.0.8103.78",
+    version: "159.0.8154.58",
     license: "BSD-3-Clause",
-    desc: "环境拟真增强浏览器内核 · 默认（基于 Ungoogled Chromium），运行时按需下载",
+    desc: "环境拟真增强浏览器内核 · 默认且唯一内置（基于 Ungoogled Chromium），运行时按需下载",
     url: "https://github.com/xiaozhou26/Chromix",
   },
   {
-    name: "fingerprint-chromium（备用内核）",
+    name: "fingerprint-chromium（adryfish）",
     version: "150.0.7871.186",
     license: "BSD-3-Clause",
-    desc: "旧内核 · 保留备用当前不可选（存在 canvas 读像素崩溃缺陷，上游 issue #94 未修）",
+    desc: "旧版环境拟真浏览器内核（已彻底移除，不再内置或下载）；本软件已全面切换至 Chromix 单内核，此项仅作历史致谢保留",
     url: "https://github.com/adryfish/fingerprint-chromium",
+    deprecated: true,
+  },
+  {
+    name: "aria2-next",
+    version: "3.1.5",
+    license: "GPL-2.0",
+    desc: "多源并发下载引擎（独立进程调用），随包分发，用于环境拟真浏览器与应用更新包加速下载",
+    url: "https://github.com/AnInsomniacy/aria2-next",
   },
 ];
 
 /** 间接依赖（由上述直接依赖传递引入，随安装包一同分发） */
 const TRANSITIVE_DEPS: { name: string; version: string; license: string }[] = [
-  { name: "@floating-ui/react", version: "0.27.20", license: "MIT" },
-  { name: "@floating-ui/react-dom", version: "2.1.9", license: "MIT" },
-  { name: "@floating-ui/core", version: "1.8.0", license: "MIT" },
-  { name: "@floating-ui/dom", version: "1.8.0", license: "MIT" },
-  { name: "@floating-ui/utils", version: "0.2.12", license: "MIT" },
-  { name: "tabbable", version: "6.5.0", license: "MIT" },
-  { name: "scheduler", version: "0.23.2", license: "MIT" },
-  { name: "js-tokens", version: "4.0.0", license: "MIT" },
-  { name: "loose-envify", version: "1.4.0", license: "MIT" },
+  { name: "@stylexjs/stylex", version: "0.19.2", license: "MIT" },
+  { name: "scheduler", version: "0.28.0", license: "MIT" },
+  { name: "axios", version: "1.23.0", license: "MIT" },
+  { name: "ws", version: "8.23.4", license: "MIT" },
+  { name: "follow-redirects", version: "1.16.2", license: "MIT" },
+  { name: "form-data", version: "4.0.6", license: "MIT" },
+  { name: "mime-types", version: "2.1.35", license: "MIT" },
 ];
 
 /** 构建期工具链（不随安装包分发，开发 / 打包时使用） */
 const DEV_DEPS: { name: string; version: string; license: string }[] = [
   { name: "TypeScript", version: "5.9.3", license: "Apache-2.0" },
-  { name: "Vite", version: "5.4.21", license: "MIT" },
-  { name: "@vitejs/plugin-react", version: "4.7.0", license: "MIT" },
-  { name: "electron-builder", version: "25.1.8", license: "MIT" },
+  { name: "Vite", version: "8.4.6", license: "MIT" },
+  { name: "@vitejs/plugin-react", version: "6.1.1", license: "MIT" },
+  { name: "Tailwind CSS", version: "4.3.5", license: "MIT" },
+  { name: "@tailwindcss/vite", version: "4.3.5", license: "MIT" },
+  { name: "@astryxdesign/cli", version: "0.7.28", license: "MIT" },
+  { name: "electron-builder", version: "26.15.3", license: "MIT" },
   { name: "rcedit", version: "5.0.2", license: "MIT" },
 ];
 
@@ -312,7 +341,7 @@ export function About() {
               <div className="about-name">MS Rewards Auto</div>
               <div className="about-ver">版本 v{appVersion} · MITNC-1.1</div>
               <div className="hint" style={{ marginTop: 6 }}>
-                Electron + Playwright 多账户自动任务工具。本软件为个人学习交流用途的开源项目，
+                Electron + React + Astryx / Liquid Glass + Playwright 多账户自动任务工具。本软件为个人学习交流用途的开源项目，
                 <b>非Microsoft官方授权产品</b>，与 Microsoft Corporation 无任何关联。
               </div>
             </div>

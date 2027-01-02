@@ -18,7 +18,7 @@ const FALLBACK: FpCfg = {
   enable: false,
   // 取消普通浏览器兜底（默认 false）。与 config.js / global-config.js 对齐
   noFallback: false,
-  // 与 GLOBAL_DEFAULTS 一致：默认内核是 Chromix 157（fp150 备用，当前不可选）
+  // 默认且唯一内置内核：Chromix 159（旧 fp150 已于 2027-01-02 移除）
   engine: "chromix",
   // 默认只留一个内核（切换时自动卸载旧的）
   singleEngineOnly: true,
@@ -103,43 +103,6 @@ export function FingerprintBrowserPanel() {
   const patch = async (p: Partial<FpCfg>) => {
     const next = await api.setGlobalConfig({ browser: { fingerprint: p } });
     setCfg(next?.browser?.fingerprint || FALLBACK);
-  };
-
-  /**
-   * 切换内核（2026-10-06）。
-   *
-   * ⚠️ 刻意**不走**上面的 `patch`：内核切换不只是改配置，主进程还要
-   * ① 在「只保留单个内核」模式下卸载旧内核（省 ~500MB）
-   * ② 目标内核没装时自动开始下载
-   * ③ Docker 预装场景要拒绝（预装在镜像层，切了也换不了）
-   * 这些都只有主进程能做，所以走独立 IPC。
-   */
-  const onSwitchEngine = async (key: string) => {
-    // ⚠️ 这里不能用 currentEngineKey（它是下面才定义的 const，TDZ）——
-    //    直接比对 cfg.engine，语义一样且没有时序问题。
-    if (key === cfg.engine) return;
-    setLocalBusy(true);
-    try {
-      const r = await api.setFingerprintEngine(key);
-      if (r && r.ok === false) {
-        toast.error(r.error || "切换内核失败");
-      } else if (r && r.removed && r.removed.length) {
-        toast.success(
-          `已切换到 ${key}，并卸载了旧内核（释放约 500MB）：${r.removed.join("、")}`
-        );
-      } else {
-        toast.success(`已切换到 ${key}，正在后台下载该内核`);
-      }
-      // 状态要重新拉：installed / version / 下载进度都会变
-      await refresh();
-      try {
-        setCfg(await api.getGlobalConfig().then((g) => g?.browser?.fingerprint || FALLBACK));
-      } catch {}
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "切换内核失败");
-    } finally {
-      setLocalBusy(false);
-    }
   };
 
   const refresh = async () => {
@@ -240,36 +203,6 @@ export function FingerprintBrowserPanel() {
    */
   const waitingInstall = !!st?.staged?.ready && !st?.staged?.committed && !st?.preinstalled;
 
-  /**
-   * 内核清单（2026-10-06 多内核）。
-   *
-   * ⚠️ 主进程没下发 engines 时（旧版本 / 接口异常）必须**回落到一个只含默认内核的
-   * 列表**，不能让下拉空掉 —— 空下拉会让人以为功能坏了，且用户无法回到默认内核。
-   * 这里用 st.pinned 反推版本号，保证与主进程自报一致。
-   */
-  const engineOpts: NonNullable<FingerprintStatus["engines"]> =
-    st?.engines && st.engines.length
-      ? st.engines
-      : [
-          {
-            key: "chromix",
-            label: "Chromix 157",
-            version: st?.pinned || "157.0.8103.78",
-            available: true,
-            unavailableReason: "",
-            notes: "",
-            installed: !!st?.ready,
-            default: true,
-          },
-        ];
-  // 当前生效的内核：配置里的值优先，非法/缺失则与主进程自报对齐
-  const currentEngineKey = engineOpts.some((e) => e.key === cfg.engine)
-    ? cfg.engine
-    : engineOpts.find((e) => e.default)?.key || engineOpts[0].key;
-  // 用户正选中的那个不可用内核（要展示它的已知缺陷说明）
-  const pickedEngine = engineOpts.find((e) => e.key === currentEngineKey);
-  const pickedBlocked = !!pickedEngine && !pickedEngine.available;
-
   return (
     <div className="block">
       <div className="block-head">
@@ -278,7 +211,7 @@ export function FingerprintBrowserPanel() {
           <div className="block-sub">
             {st?.preinstalled
               ? "已随镜像内置（/opt/fingerprint-chromium），容器启动即可用，运行时不再下载"
-              : "用 patch 过源码的 Chromium 统一生成 UA / Client Hints / 插件 / CPU 等环境特征，需单独下载约 181MB"}
+              : "用 patch 过源码的 Chromix 统一生成 UA / Client Hints / 插件 / CPU 等环境特征，需单独下载约 211MB"}
           </div>
         </div>
         <Tag color={st?.ready ? "success" : "default"} size="sm">
@@ -292,7 +225,7 @@ export function FingerprintBrowserPanel() {
         ) : (
           <>
             <SwitchField
-              label={`启用环境拟真浏览器（${currentEngineKey === "fp150" ? "adryfish/fingerprint-chromium" : "xiaozhou26/Chromix"}）`}
+              label="启用环境拟真浏览器（xiaozhou26/Chromix）"
               hint={
                 st?.preinstalled
                   ? "Docker 版镜像内置，且容器里只有环境拟真浏览器可用，因此始终启用（不可关闭）"
@@ -337,102 +270,9 @@ export function FingerprintBrowserPanel() {
             ) : null}
 
             <div className="form-grid" style={{ marginTop: 12 }}>
-              {/* —— 内核选择（2026-10-06 多内核，0.14.7 重排为卡片视图）——
-                  两个内核做成「当前/备用」一眼看到的卡片：选中的高亮、不可用的灰显。
-                  之前是个普通 SelectField，混在「拟真种子 / CPU 核数 / 操作系统 /
-                  镜像源」里看不出来「这是切内核」，用户反馈"找不到切换"。
-                  2026-10-07：改占满整行 —— 两张卡片并排同一行（二选一一眼可见），
-                  不再被 form-grid 的列宽挤成上下两张。 */}
-              <div className="form-field fp-span-full">
-                <div className="form-label">环境拟真内核</div>
-                <div className="form-hint" style={{ marginBottom: 6 }}>
-                  {engineOpts.length
-                    ? engineOpts
-                        .map(
-                          (e) =>
-                            `${e.label}${e.default ? "（默认）" : ""}${e.installed ? " · 已装" : ""}` +
-                            `${e.available ? "" : " · 暂不可选"}`
-                        )
-                        .join("　/　")
-                    : "内核清单加载中…"}
-                </div>
-                <div className="fp-engine-grid" role="radiogroup" aria-label="环境拟真内核选择">
-                  {engineOpts.map((e) => {
-                    const active = e.key === currentEngineKey;
-                    const blocked = !e.available;
-                    return (
-                      <button
-                        key={e.key}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        disabled={blocked}
-                        title={
-                          blocked
-                            ? e.unavailableReason || "上游存在问题，修复后即可选择"
-                            : active
-                              ? `${e.label} 是当前正在使用的内核`
-                              : `切换到 ${e.label}${e.installed ? "（已装）" : "（将自动下载）"}`
-                        }
-                        onClick={() => {
-                          if (blocked) return;
-                          void onSwitchEngine(e.key);
-                        }}
-                        className={
-                          "theme-card fp-engine-card" +
-                          (active ? " active" : "") +
-                          (blocked ? " is-blocked" : "")
-                        }
-                      >
-                        <div className="theme-card-name">
-                          {e.label}
-                          {e.default ? <span className="fp-engine-tag">默认</span> : null}
-                          {active ? <span className="fp-engine-tag is-active">当前</span> : null}
-                        </div>
-                        <div className="theme-card-desc">
-                          {blocked
-                            ? "暂不可选 · 上游缺陷"
-                            : active
-                              ? // 当前内核还说「点此切换」会让人以为没生效（用户实测提出过），
-                                // 这里按状态分开写
-                                e.installed
-                                ? "当前正在使用 · 已安装"
-                                : // 现在这台机器上没有这个内核：不能写「正在使用」，
-                                  // 否则和顶部「○ 未安装」的 Tag 直接打架
-                                  "当前所选内核 · 未安装"
-                              : e.installed
-                                ? "已安装，点此切换并保留此内核"
-                                : "未安装，切换时会自动下载"}
-                        </div>
-                        <div className="theme-card-desc" style={{ marginTop: 2, opacity: 0.75 }}>
-                          {e.notes || (e.key === "chromix" ? "231 个 patch 的指纹一致性 Chromium" : "")}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {/* 只保留单个内核 —— 2026-10-07 用户要求**单独一行**：
-                  之前它混在「内核卡片 / 浏览器品牌 / 拟真种子」同一行里，
-                  开关既不像开关组的一部分，也不属于内核卡片，看着最突兀。 */}
-              <div className="fp-span-full">
-                <SwitchField
-                  label="只保留单个内核"
-                  hint={
-                    cfg.singleEngineOnly === false
-                      ? "两个内核都会保留（约各 500MB），可随时来回切换"
-                      : "切换内核时自动卸载旧的，只占用一个内核的空间（约 500MB）。想让两个都留着可随时切换就关掉它"
-                  }
-                  checked={cfg.singleEngineOnly !== false}
-                  disabled={!st?.preinstalled && engineOpts.filter((e) => e.installed).length < 2}
-                  onChange={(v) => void patch({ singleEngineOnly: v })}
-                />
-              </div>
-
-              {/* —— 下拉三件套（2026-10-07 用户要求**放一起**）——
+              {/* —— 下拉三件套 ——
                   品牌 / 操作系统 / 镜像源都是「点开选一项」的下拉，
-                  之前中间插着两个数字输入（拟真种子、CPU 核数），
-                  用户要把下拉归到一处，数字输入留在下一行。 */}
+                  数字输入（拟真种子、CPU 核数）留在下一行。 */}
               <SelectField
                 label="浏览器品牌"
                 hint="UA 与 Client Hints 声明的品牌，必须与内核一致才不会自相矛盾"
@@ -477,18 +317,6 @@ export function FingerprintBrowserPanel() {
                 onChange={(v) => void patch({ hardwareConcurrency: Math.max(0, Math.floor(v) || 0) })}
               />
             </div>
-
-            {/* 不可用内核的完整原因放在卡片的 title 提示里（hover 可见），
-                卡片本身只显示一句"暂不可选 · 上游缺陷"，避免与卡片描述重复。 */}
-
-            {/* 防御：若配置里存了不可用/已下架的内核，明确告知「本轮不会用」，
-                别让用户以为界面改了但浏览器没换（这种错位没有报错，最难自查）。 */}
-            {pickedBlocked && (
-              <div className="hint fp-note" style={{ marginTop: 4, color: "var(--warn, #d97706)" }}>
-                你选择的 {pickedEngine?.label} 当前不可用，本轮会回落到默认内核（
-                {engineOpts.find((e) => e.default)?.label || "Chromix 157"}）。请改选其他内核。
-              </div>
-            )}
 
             {st?.preinstalled ? (
               <div className="hint fp-note" style={{ marginTop: 4 }}>

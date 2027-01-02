@@ -18,18 +18,33 @@
 
 ## 运行时依赖（随应用分发）
 
+### Astryx（@astryxdesign/core） — 0.7.28
+- **许可**：MIT（Copyright (c) Meta Open Source）
+- **仓库**：https://github.com/meta/astryx
+- **用途**：Meta 开源 React 设计系统与 StyleX 组件库。用于渲染「不透明」外观预设下的全部实心控件，以及全局进度条（`ProgressBar`）、加载指示器（`Spinner`）、复选框（`CheckboxInput`）与时间选择器（`TimeInput`）。
+
+### @ui-sdk/core & @ui-sdk/react — 0.1.0-beta.13
+- **许可**：Apache-2.0
+- **仓库**：https://github.com/vercel-labs/ui （主页：https://ui-sdk.dev ）
+- **用途**：`liquid-glass` 组件库依赖的无障碍交互与组件行为原语层。
+
+### dingtalk-stream — 2.1.5
+- **许可**：MIT
+- **仓库**：https://github.com/open-dingtalk/dingtalk-stream-sdk-nodejs
+- **用途**：钉钉 Stream 模式长连接 SDK，用于远程指令与状态推送。
+
 ### @ttqtt/liquid-glass-react — 0.0.2
 - **许可**：MIT（Copyright (c) 2026 Liquid Glass UI contributors）
 - **仓库**：https://github.com/Tsdsj/liquid-glass-react
-- **用途**：玻璃质感 UI 组件库（按钮 / 开关 / 滑块 / 分段控件 / GlassSurface 等）。
+- **用途**：旧版玻璃质感 UI 组件库（已弃用，仅作历史致谢保留；界面控件已迁移至 Astryx 与 `liquid-glass`）。
 - **上游声明**：该库自带 `THIRD_PARTY_NOTICES.md`，说明其曾参考 `rdev/liquid-glass-react`、`shuding/liquid-glass`、`leefanv/liqui-design` 与 Apple 文档作为调研 / 概念参照，且不交付字体文件、不从图片服务 / 字体 CDN / 追踪服务加载资源。本软件未直接引入上述上游源码；如后续复用，应固定具体版本 / 提交并保留对应许可。
 
-### React / ReactDOM — 19.3.0
+### React / ReactDOM — 19.3.1
 - **许可**：MIT
 - **仓库**：https://github.com/facebook/react
 - **用途**：前端 UI 框架。
 
-### Electron — 31.7.7
+### Electron — 44.10.0
 - **许可**：MIT；发行包内嵌 Chromium 与 Node.js 运行时，其各自的第三方许可随 Electron 发行包分发（见 Electron 包内 `LICENSE` 与 `LICENSES.chromium.html`）。
 - **仓库**：https://github.com/electron/electron
 - **用途**：桌面应用运行时。
@@ -39,18 +54,17 @@
 - **仓库**：https://github.com/microsoft/playwright
 - **用途**：驱动 Chromium 浏览器执行自动任务；Chromium 内核按需下载，其许可随 Playwright / Chromium 分发（见 `playwright-core` 包内 `LICENSE` 与 `NOTICE`）。
 
-### fingerprint-chromium — 157.0.8103.78
+### fingerprint-chromium — 159.0.8154.58
 - **许可**：BSD 3-Clause（基于 Ungoogled Chromium；Copyright (c) The ungoogled-chromium Authors 及 patch 原作者 xiaozhou26）
 - **仓库**：https://github.com/xiaozhou26/Chromix （上游：https://github.com/ungoogled-software/ungoogled-chromium ）
-- **更换说明**：2026-10-05 从 adryfish/fingerprint-chromium 150.0.7871.186 换为 Chromix。原上游 150 存在未修复缺陷（issue #94：开启 canvas 伪装时页面读取像素会导致渲染进程崩溃），且之后无新版本发布。两者同为基于 Ungoogled Chromium 的 BSD-3 定制发行版，本软件的许可状况不变。
+- **更换说明**：2026-10-05 从 adryfish/fingerprint-chromium 150.0.7871.186 换为 Chromix，2027-01-02 升级至 159.0.8154.58（Windows x64 278 patches / Linux x64 272 patches，均通过上游原生门禁）。两者同为基于 Ungoogled Chromium 的 BSD-3 定制发行版，本软件的许可状况不变。
 - **用途**：可选的「环境拟真增强浏览器」，运行时按需下载（约 214MB，解压后 538MB，不随安装包分发）。它对 UA / userAgentData / Client Hints 三者做源码层的同源生成，并支持 `--fingerprint=<seed>` 种子化环境特征，用于把应用层改不动的那部分环境一致性在源码层补齐。本软件未修改其二进制，仅下载、解压并以命令行为其传入启动参数。
 
-### fingerprint-chromium — 150.0.7871.186（备用内核，当前不可选）
+### fingerprint-chromium — 150.0.7871.186（已弃用，仅作历史致谢保留）
 - **许可**：BSD 3-Clause（基于 Ungoogled Chromium；Copyright (c) The ungoogled-chromium Authors 及 patch 原作者 adryfish）
 - **仓库**：https://github.com/adryfish/fingerprint-chromium （上游：https://github.com/ungoogled-software/ungoogled-chromium ）
-- **状态**：**保留为备用内核，代码路径完整但当前不开放选择**（设置页可见但置灰）。启用后页面读取像素会触发渲染进程崩溃（上游 issue #94，暂无补丁）；本项目默认使用 Chromix 157。待上游修复后开放选择。
-- **并列声明的原因**：软件在设置页提供内核自选（`chromix` / `fp150`），两个内核都可能随用户选择被下载并在本机运行，故**两者都在分发范围内**，一并声明。
-- **用途**：同「Chromix 157」条目（可选的「环境拟真增强浏览器」，运行时按需下载，不随安装包分发）。本软件未修改其二进制。
+- **状态**：**已弃用并从软件中彻底移除**（2027-01-02）。本软件已全面收口为 Chromix 单内核（`159.0.8154.58`），不再内置、下载或运行此内核，此处仅作历史致谢与许可归档保留。
+- **用途**：原为可选的「环境拟真增强浏览器」，现已由 Chromix 全面替代。
 - **许可文本（BSD 3-Clause）**：
   ```
   Redistribution and use in source and binary forms, with or without
@@ -81,10 +95,13 @@
 
 | 组件 | 版本 | 许可 |
 | --- | --- | --- |
-| Vite | 5.4.21 | MIT |
+| Vite | 8.4.6 | MIT |
 | TypeScript | 5.9.3 | Apache-2.0 |
-| electron-builder | 25.1.8 | MIT |
-| @vitejs/plugin-react | 4.7.0 | MIT |
+| electron-builder | 26.15.3 | MIT |
+| @vitejs/plugin-react | 6.1.1 | MIT |
+| Tailwind CSS | 4.3.5 | MIT |
+| @tailwindcss/vite | 4.3.5 | MIT |
+| @astryxdesign/cli | 0.7.28 | MIT |
 | rcedit | 5.0.2 | MIT |
 
 ## 字体与网络素材

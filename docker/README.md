@@ -154,7 +154,7 @@ docker exec ms-rewards-watchtower /watchtower --run-once
 ```
 
 **锁定版本（关闭自动更新）**：把 `docker-compose.yml` 里 `ms-rewards` 的
-`image: ...:latest` 改成具体版本号（如 `:0.19.1`），并删掉下方 `watchtower` 服务。
+`image: ...:latest` 改成具体版本号（如 `:0.19.2`），并删掉下方 `watchtower` 服务。
 
 **本地改源码重新构建**：前端产物在镜像内构建，改了 `src-renderer/` 后重新执行一次
 `up -d --build` 即可。想在宿主机单独出产物（例如排查构建问题）：
@@ -176,7 +176,7 @@ npm run build:web:docker     # 产物输出到 src/web/dist
 
 **环境拟真浏览器是干什么的**：Playwright 驱动普通 Chromium 时 `sec-ch-ua`（Client Hints）请求头改不动，
 会出现「UA 自称 Edge、CH 说 Chromium」的自相矛盾环境特征。环境拟真浏览器是 patch 过源码的
-[fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)，UA / userAgentData / CH 三者同源生成，
+[Chromix](https://github.com/xiaozhou26/Chromix)，UA / userAgentData / CH 三者同源生成，
 并用 `--fingerprint=<种子>` 做种子化环境特征（本项目按账户 ID 派生，同账号长期稳定、不同账号互不相关）。
 
 **在容器里是可用的**（已实测，非推测）：

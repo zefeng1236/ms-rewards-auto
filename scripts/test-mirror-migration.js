@@ -44,11 +44,13 @@ const cfgWith = (mirror, lastSeenVersion) => ({
   });
 
   await test("② 历史写法（完整 URL / 带斜杠 / 大小写）同样被识别为死链", () => {
-    for (const v of [DEAD, DEAD.toUpperCase(), `https://${DEAD}/`, `https://${DEAD}`, ` ${DEAD} `]) {
+    for (const v of [DEAD, DEAD.toUpperCase(), `https://${DEAD}/`, `https://${DEAD}`, `https://${DEAD}/some/path`, ` ${DEAD} `]) {
       assert.equal(migrations.isDeprecatedMirror(v), true, `${v} 未识别`);
       const r = migrations.migrateAccelerationConfig(cfgWith(v, "0.17.6"), "0.17.7");
       assert.equal(r.config.browser.fingerprint.mirror, RESTORED);
     }
+    assert.equal(migrations.isDeprecatedMirror(`https://${DEAD}.evil.com/`), false);
+    assert.equal(migrations.isDeprecatedMirror(`https://evil.com/${DEAD}`), false);
   });
 
   await test("③ 用户主动选择的节点/auto/ip-direct/direct 一律不动", () => {
