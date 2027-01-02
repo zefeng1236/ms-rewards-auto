@@ -17,7 +17,7 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 const migrations = require(path.join(ROOT, "src/config-migrations.js"));
 const DEAD = "rewards.zefeng.dpdns.org";
-const RESTORED = "cdn.gh-proxy.org";
+const RESTORED = "auto";
 
 const lines = [];
 let failed = 0;

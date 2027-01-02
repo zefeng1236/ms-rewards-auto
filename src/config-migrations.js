@@ -20,7 +20,7 @@ const DEPRECATED_MIRRORS = [
   "https://rewards.zefeng.dpdns.org/",
 ];
 /** 恢复后的默认值，必须与 fingerprint-browser.js 的 DEFAULT_MIRROR 一致 */
-const RESTORED_MIRROR = "cdn.gh-proxy.org";
+const RESTORED_MIRROR = "auto";
 
 // 保留这两个导出名，供自检守卫与离线测试锁定「默认值已回到 gh-proxy」。
 const MIRROR_MIGRATION_DEFAULT = RESTORED_MIRROR;

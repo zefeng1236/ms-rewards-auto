@@ -78,7 +78,7 @@ const DEFAULT_CONFIG: AppConfig = {
   browser: {
     blockMedia: false,
     // mirror / engine 默认值必须与 src/config.js / src/global-config.js 一致（selfcheck 有跨文件守卫）
-    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "cdn.gh-proxy.org" },
+    fingerprint: { enable: true, noFallback: false, engine: "chromix", singleEngineOnly: true, seed: 0, brand: "Chrome", hardwareConcurrency: 0, platform: "windows", mirror: "auto" },
   },
   // 拟人化节流与隐性风控保护 —— 必须与 config.js / global-config.js / types 逐字段对齐
   humanize: {

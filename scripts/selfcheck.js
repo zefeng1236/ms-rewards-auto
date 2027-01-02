@@ -2519,7 +2519,7 @@ checkTrue(
   ["gh-proxy.com/", "v4.gh-proxy.org/", "v6.gh-proxy.org/", "cdn.gh-proxy.org/", "axisnow.gh-proxy.org/", "gh-proxy.org/"]
     .every((n) => fpSrc.includes(`"https://${n}"`)) &&
     !fpSrc.includes('"https://rewards.zefeng.dpdns.org/"') &&
-    /const DEFAULT_MIRROR = "cdn\.gh-proxy\.org"/.test(fpSrc) &&
+    /const DEFAULT_MIRROR = "auto"/.test(fpSrc) &&
     /MIRROR_PREFIXES\s*=\s*\[[^\]]*""\s*,?\s*\]/.test(fpSrc)
 );
 checkTrue(
@@ -7004,7 +7004,7 @@ checkTrue(
   checkTrue(
     "停用节点死链迁移：无条件清洗 + load/set 双路径 + 元数据四处对齐 + 默认值回 gh-proxy",
     /DEPRECATED_MIRRORS\s*=\s*\[/.test(migrationSrc) &&
-      /RESTORED_MIRROR = "cdn\.gh-proxy\.org"/.test(migrationSrc) &&
+      /RESTORED_MIRROR = "auto"/.test(migrationSrc) &&
       /isDeprecatedMirror\(fingerprint\.mirror\)/.test(migrationSrc) &&
       !/MIRROR_MIGRATION_DEFAULT = "rewards/.test(migrationSrc) &&
       (hkGlobalConfigSrc.match(/configMigrations\.migrateAccelerationConfig/g) || []).length >= 2 &&
@@ -7023,7 +7023,7 @@ checkTrue(
   const kept = migMod.migrateAccelerationConfig(keepCfg, "0.17.7");
   checkTrue(
     "停用节点迁移行为实测：0.17.6 存量死链被清洗，用户主动选择不被覆盖",
-    cleaned.config.browser.fingerprint.mirror === "cdn.gh-proxy.org" &&
+    cleaned.config.browser.fingerprint.mirror === "auto" &&
       cleaned.changed === true &&
       kept.config.browser.fingerprint.mirror === "gh-proxy.com" &&
       kept.changed === false,
@@ -11229,6 +11229,17 @@ checkTrue(
       /Function un\.IsSafeRelPath/.test(nsisCode) &&
       !/RMDir\s+\/r\s+"?\$INSTDIR/i.test(nsisCode),
     "缺少 perMachine / 清单卸载 / 安全目录保护，或残留 RMDir /r $INSTDIR 会误删用户目录"
+  );
+  checkTrue(
+    "指纹浏览器下载防重入与单飞锁（避免多个 aria2-next 并发拉取同一安装包）",
+    nsisPkg.scripts["test:fp-singleflight"] === "node scripts/test-fp-singleflight.js" &&
+      fs.existsSync(path.join(ROOT, "scripts", "test-fp-singleflight.js")) &&
+      /if \(fingerprintInstallBusy \|\| fingerprintBgPausedByUser\) return Promise\.resolve\(\);/.test(mainSrcFp) &&
+      /if \(fingerprintStagedController === stagedCtrl\)/.test(mainSrcFp) &&
+      /skipBgCheck:\s*true/.test(mainSrcFp) &&
+      /let _activeDownload = null;/.test(fpSrc) &&
+      /hasActiveDownload/.test(fpSrc),
+    "缺少防重入/实例校验/单飞锁时，手动接管后台下载会在同一瞬间拉起两个 aria2-next"
   );
 }
 

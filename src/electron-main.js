@@ -501,6 +501,10 @@ const runStatus = new Map();
 let fingerprintInstallController = null;
 /** 后台静默下载控制器（与上面的区别：写 stagingDir，不动 installDir） */
 let fingerprintStagedController = null;
+/** 后台静默下载进行中的 Promise（供手动接管时等待旧任务真正收尾） */
+let fingerprintStagedPromise = null;
+/** 用户主动取消或卸载后暂停后台自动重拉，直至下次手动点击下载 */
+let fingerprintBgPausedByUser = false;
 /** 闲时替换轮询定时器（fpContext=0 且无任务运行时把 staging 切换为活动） */
 let fingerprintCommitTimer = null;
 /** 内置下载更新安装包时的取消控制器（同一时刻只允许一个下载任务） */
@@ -671,7 +675,7 @@ function pushChromiumStatus() {
 }
 
 /** 推送环境拟真浏览器状态（可选组件，未安装时 ready=false） */
-function pushFingerprintStatus() {
+function pushFingerprintStatus(opts) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   // status() 现在是 async（镜像下拉要带实测延迟）；状态推送本来就是通知性质，失败忽略
   Promise.resolve(fpBrowser.status())
@@ -694,8 +698,11 @@ function pushFingerprintStatus() {
       }
     })
     .catch((e) => logger.warn(`推送环境拟真浏览器状态失败: ${e.message}`));
-  // 顺手检查后台下载/闲时替换（每次推送都重评估，幂等）
-  maybeStartBackgroundFingerprint();
+  // 顺手检查后台下载/闲时替换（每次推送都重评估，幂等）；
+  // 在中止旧任务/收尾等中间态传 skipBgCheck 防止同步重入拉起第二个后台下载。
+  if (!(opts && opts.skipBgCheck)) {
+    maybeStartBackgroundFingerprint();
+  }
 }
 
 /** 启动周期性推送：任务运行中 3 秒一次，空闲时 10 秒一次 */
@@ -1368,31 +1375,34 @@ async function startClusterWork() {
  * 启动成功后：开闲时 commit 轮询定时器；下载完成时主动尝试一次 commit。
  */
 function maybeStartBackgroundFingerprint() {
-  if (IS_SMOKE) return;
+  if (IS_SMOKE) return Promise.resolve();
   const cfg = globalConfig.get()?.browser?.fingerprint;
-  if (!cfg || !cfg.enable) return;
-  if (!fpBrowser.isSupported || !fpBrowser.isSupported()) return;
-  if (fpBrowser.preinstalledDir && fpBrowser.preinstalledDir()) return;
-  if (fingerprintInstallController || fingerprintStagedController) return;
+  if (!cfg || !cfg.enable) return Promise.resolve();
+  if (!fpBrowser.isSupported || !fpBrowser.isSupported()) return Promise.resolve();
+  if (fpBrowser.preinstalledDir && fpBrowser.preinstalledDir()) return Promise.resolve();
+  // 手动安装占位或用户主动取消/卸载期间，禁止重入拉起后台下载
+  if (fingerprintInstallBusy || fingerprintBgPausedByUser) return Promise.resolve();
+  if (fingerprintInstallController || fingerprintStagedController) return Promise.resolve();
   // 已 pinned → 什么都不做
   try {
-    if (fpBrowser.installedVersion && fpBrowser.installedVersion() === fpBrowser.PINNED_VERSION) return;
+    if (fpBrowser.installedVersion && fpBrowser.installedVersion() === fpBrowser.PINNED_VERSION) return Promise.resolve();
   } catch {}
   // staging 里已经有 pinned → 直接走 commit，不重新下载
   try {
     if (fpBrowser.stagedVersion && fpBrowser.stagedVersion() === fpBrowser.PINNED_VERSION) {
       ensureFingerprintCommitTimer();
       tryCommitFingerprintStaged();
-      return;
+      return Promise.resolve();
     }
   } catch {}
 
   logger.info(`检测到指纹内核与钉死版本不一致（已装 ${fpBrowser.installedVersion?.() || "无"} / 钉死 ${fpBrowser.PINNED_VERSION}），后台开始静默下载…`);
-  fingerprintStagedController = new AbortController();
-  fpBrowser
+  const stagedCtrl = new AbortController();
+  fingerprintStagedController = stagedCtrl;
+  const stagedPromise = fpBrowser
     .installStaged({
       mirror: globalConfig.get()?.browser?.fingerprint?.mirror,
-      signal: fingerprintStagedController.signal,
+      signal: stagedCtrl.signal,
       onProgress: (p) => {
         try { mainWindow?.webContents?.send("install-progress", p); } catch {}
       },
@@ -1410,9 +1420,17 @@ function maybeStartBackgroundFingerprint() {
     })
     .catch((e) => logger.error(`后台指纹浏览器下载失败: ${e && e.message ? e.message : e}`))
     .finally(() => {
-      fingerprintStagedController = null;
-      pushFingerprintStatus();
+      // 仅当全局指针仍指向本次实例时才清空，防止旧任务晚结束把新任务句柄清成孤儿
+      if (fingerprintStagedController === stagedCtrl) {
+        fingerprintStagedController = null;
+      }
+      if (fingerprintStagedPromise === stagedPromise) {
+        fingerprintStagedPromise = null;
+      }
+      pushFingerprintStatus({ skipBgCheck: true });
     });
+  fingerprintStagedPromise = stagedPromise;
+  return stagedPromise;
 }
 
 /** 本地日期（YYYY-MM-DD）。不用 toISOString —— 那是 UTC，凌晨会算成前一天。 */
@@ -2231,22 +2249,27 @@ function registerIpc() {
     }
   });
   async function runInstallFingerprintImpl(opts) {
-    // ⚠️ 手动优先于后台：后台静默下载必须**先中止**再往下走。
+    // 用户主动发起下载：解除此前取消/卸载导致的后台暂停标记
+    fingerprintBgPausedByUser = false;
+    // ⚠️ 手动优先于后台：后台静默下载必须**先中止并等其退出**再往下走。
     //
-    // 为什么必须中止而不是只做「已存在就拒绝」（2026-10-06 实修）：
-    //   两者都往同一个 dest（fp-download/<asset>.zip）和同一组 .partN 分片写，
-    //   而 downloadAsset 的第二轮（allowResume=false）会清场删掉所有分片 ——
-    //   于是后台那次下到 202MB 的进度被 ip-direct 的清场一把删光（ENOENT），
-    //   用户眼看着下了三遍 202MB。光靠并发检查挡不住（时序上仍有窗口），
-    //   必须让手动下载把后台彻底掐掉。
+    // 2027-01-02 实修：此前中止置空后直接调 pushFingerprintStatus()，
+    // 同步重入 maybeStartBackgroundFingerprint() 在手动 controller 尚未创建时
+    // 又拉起了第 2 个后台下载，导致两个 aria2-next 同时拉 210.8MB。
     if (fingerprintStagedController) {
       logger.info("用户手动下载环境拟真浏览器：先中止后台静默下载（避免共用分片互相踩踏）");
+      const prevStagedPromise = fingerprintStagedPromise;
       try {
         fingerprintStagedController.abort();
       } catch {}
-      // 后台 controller 置空后它自己会在 finally 里清；这里立即置空让状态一致
       fingerprintStagedController = null;
-      pushFingerprintStatus();
+      pushFingerprintStatus({ skipBgCheck: true });
+      if (prevStagedPromise) {
+        await Promise.race([
+          prevStagedPromise.catch(() => {}),
+          new Promise((r) => setTimeout(r, 3000)),
+        ]);
+      }
     }
     // 手动触发时若正在跑账户任务 → 按用户要求「终止任务后立即安装」。
     // 只终止**任务**（taskRunning），登录/同步这类不必打断。
@@ -2296,18 +2319,24 @@ function registerIpc() {
   }
 
   ipcMain.handle("app:cancelFingerprintInstall", () => {
-    if (!fingerprintInstallController) return { ok: false, error: "当前没有正在下载的环境拟真浏览器" };
-    fingerprintInstallController.abort();
+    if (!fingerprintInstallController && !fingerprintStagedController) {
+      return { ok: false, error: "当前没有正在下载的环境拟真浏览器" };
+    }
+    fingerprintBgPausedByUser = true;
+    try { if (fingerprintInstallController) fingerprintInstallController.abort(); } catch {}
+    try { if (fingerprintStagedController) fingerprintStagedController.abort(); } catch {}
     return { ok: true };
   });
 
-  // 卸载内核。payload.engine 可指定卸哪个（多内核：切到 154 后仍能卸掉 150）。
+  // 卸载内核。payload.engine 可指定卸哪个（兼容历史参数）。
   // 不传则卸当前内核 —— 保持旧调用点（设置页「删除」按钮）行为不变。
   ipcMain.handle("app:uninstallFingerprint", (_e, payload) => {
+    fingerprintBgPausedByUser = true;
+    try { if (fingerprintStagedController) fingerprintStagedController.abort(); } catch {}
     const r = fpBrowser.uninstall({
       engine: (payload && payload.engine) || undefined,
     });
-    pushFingerprintStatus();
+    pushFingerprintStatus({ skipBgCheck: true });
     return r;
   });
 

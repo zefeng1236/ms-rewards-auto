@@ -199,7 +199,7 @@ const IP_DIRECT_FALLBACK = "__msr_preferred_ip_direct__";
 
 /** 供界面下拉展示的镜像源选项（顺序即自动链的尝试顺序） */
 const MIRROR_OPTIONS = [
-  { value: "auto", label: "自动（测速选最快 · 失败兜底优选 IP）" },
+  { value: "auto", label: "自动（默认 · 先测速选最快 · 失败兜底优选 IP）" },
   { value: IP_DIRECT, label: "优选 IP 直连（绕 hosts 阻断 + 16 线程）" },
   { value: "cdn.gh-proxy.org", label: "cdn.gh-proxy.org（Fastly）" },
   { value: "gh-proxy.com", label: "gh-proxy.com" },
@@ -215,16 +215,14 @@ const MIRROR_OPTIONS = [
 /**
  * 默认镜像源：配置缺失/为空/写了未知值时都退回它。
  *
- * = "cdn.gh-proxy.org"。用户实测该节点在多数国内电脑上速度更快、延迟更低；
- * 仍保留 auto 选项用于按延迟自动排序，并在下载失败时沿镜像链回落。
- *
- * 2026-12-03：自建节点停用，默认值从 rewards.zefeng.dpdns.org 改回 cdn.gh-proxy.org。
- * 已写入旧值的配置由 src/config-migrations.js 的死链清洗统一改回，无需用户手动操作。
+ * = "auto"（2027-01-02）：先并发对各镜像节点做 64KB Range 吞吐与延迟测速，
+ * 按 512KB 分片等效耗时自动选出最快的节点并多源并发拉取，失败兜底优选 IP。
+ * 用户仍可在设置页手动固定某个节点或选择直连。
  *
  * ⚠️ 改这个值必须同步 src/config.js 与 src/global-config.js 的
  * browser.fingerprint.mirror 默认值（selfcheck 有跨文件一致性守卫）。
  */
-const DEFAULT_MIRROR = "cdn.gh-proxy.org";
+const DEFAULT_MIRROR = "auto";
 
 /**
  * 各镜像节点的连通延迟（毫秒）。
@@ -1647,12 +1645,87 @@ function downloaderSettings() {
  * @param {boolean} [opts.staged] true=后台静默下载，用独立目录 stagedDownloadDir()
  *   （见该函数注释：两路下载共用目录时，一方的「失败清场」会互删对方分片）
  */
+// 进程内单飞护栏：同一时刻只允许一个 downloadAsset 任务在跑，
+// 从结构上杜绝多个 aria2-next 进程并发拉取同一份浏览器安装包。
+let _activeDownload = null;
+
+function hasActiveDownload() {
+  return !!_activeDownload;
+}
+
 async function downloadAsset(version, onProgress, mirror, signal, opts) {
+  throwIfAborted(signal);
+  const isStaged = !!(opts && opts.staged);
+  if (_activeDownload) {
+    if (isStaged) {
+      const err = new Error("已有环境拟真浏览器下载正在进行，跳过重复后台下载");
+      err.canceled = true;
+      throw err;
+    }
+    if (_activeDownload.staged) {
+      const prev = _activeDownload;
+      try { prev.controller.abort(); } catch {}
+      await Promise.race([
+        prev.done.catch(() => {}),
+        new Promise((r) => setTimeout(r, 3000)),
+      ]);
+      if (_activeDownload) {
+        throw new Error("上一轮后台下载正在收尾，请稍后再试");
+      }
+    } else {
+      throw new Error("环境拟真浏览器正在下载中，请勿重复启动");
+    }
+  }
+
+  const mergedAc = new AbortController();
+  const onCallerAbort = () => {
+    try { mergedAc.abort(signal && signal.reason); } catch {}
+  };
+  if (signal) {
+    if (signal.aborted) onCallerAbort();
+    else signal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  let resolveDone;
+  const entry = {
+    staged: isStaged,
+    controller: mergedAc,
+    done: new Promise((resolve) => { resolveDone = resolve; }),
+  };
+  _activeDownload = entry;
+  try {
+    return await downloadAssetInner(version, onProgress, mirror, mergedAc.signal, opts);
+  } finally {
+    if (signal) {
+      try { signal.removeEventListener("abort", onCallerAbort); } catch {}
+    }
+    if (_activeDownload === entry) _activeDownload = null;
+    resolveDone();
+  }
+}
+
+async function downloadAssetInner(version, onProgress, mirror, signal, opts) {
   throwIfAborted(signal);
   const asset = assetName(version, CURRENT_ENGINE);
   const raw = releaseUrl(version);
   if (!asset || !raw) throw new Error(`当前平台（${process.platform}）不提供环境拟真浏览器`);
+  const mirrorKey = String(mirror == null ? "" : mirror).trim();
+  const isAutoSpeedTest =
+    mirrorKey !== IP_DIRECT &&
+    (!mirrorKey || mirrorKey === "auto" || !Object.prototype.hasOwnProperty.call(MIRROR_KEYS, mirrorKey));
+  if (isAutoSpeedTest && onProgress) {
+    onProgress({ stage: "fingerprint/download", message: "正在测速各加速源，自动寻找最快节点…", pct: 0 });
+  }
   const mirrors = await resolveMirrors(mirror);
+  if (isAutoSpeedTest) {
+    const validMirrors = mirrors.filter((p) => p !== IP_DIRECT_FALLBACK);
+    const topPrefix = validMirrors[0];
+    const topKey = topPrefix != null ? PREFIX_TO_KEY[topPrefix] : "";
+    const topMs = topKey && latencyCache.map ? latencyCache.map[topKey] : null;
+    const topBps = topKey && latencyCache.bps ? latencyCache.bps[topKey] : 0;
+    logger.info(
+      `加速源测速完成，优先节点: ${topKey || "直连"}（${topMs != null ? `${topMs}ms` : "无样本"}${topBps > 0 ? `，${fmtSize(topBps)}/s` : ""}），共 ${validMirrors.length} 源按速率排序`
+    );
+  }
 
   // 后台静默下载走独立目录（见 stagedDownloadDir 注释：清场会互删分片）
   const dir = opts && opts.staged ? stagedDownloadDir() : downloadDir();
@@ -2610,6 +2683,8 @@ module.exports = {
   buildArgs,
   shouldUsePreferredIp,
   // 打桩/诊断用
+  hasActiveDownload,
+  downloadAsset,
   downloadOnce,
   downloadParallel,
   downloadSegment,

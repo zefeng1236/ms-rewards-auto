@@ -2,6 +2,24 @@
 
 本文件记录各版本的重要变更。版本格式为主版本.次版本.修订号，带 `-beta` 后缀的为测试版本。带「.N」四位小版本的为内部交付号（安装包文件名与 exe FileVersion 使用），主版本段仍为 0.9.4。
 
+## 0.19.3
+
+发布日期：2027-01-02 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.3.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.3`（`latest` 同步推送）。
+
+本版为紧急补丁更新，修复环境拟真浏览器下载时的并发重复任务与取消失效问题，并将默认下载方式切换为「先测速、自动选最快加速源」。
+
+### 修复环境拟真浏览器并发重复下载与取消失效
+
+- **主进程防重入与句柄防覆写（`src/electron-main.js`）**：`pushFingerprintStatus(opts)` 增加 `skipBgCheck` 参数，中止或收尾等中间态不再同步重入 `maybeStartBackgroundFingerprint()`；`maybeStartBackgroundFingerprint()` 增加 `fingerprintInstallBusy` 与 `fingerprintBgPausedByUser` 拦截，并按实例比对清理 `fingerprintStagedController` / `fingerprintStagedPromise`，避免旧任务 `finally` 误清活跃句柄。
+- **手动接管等待旧任务退出 & 支持取消后台下载**：`runInstallFingerprintImpl()` 中止后台下载后先等待 `prevStagedPromise` 真正退出（最长 3s）再启动前台下载；`app:cancelFingerprintInstall` 同时取消前台与后台下载且与卸载操作一样暂止自动重拉，直至用户再次主动点击下载。
+- **下载模块进程内单飞锁（`src/fingerprint-browser.js`）**：为 `downloadAsset()` 新增 `_activeDownload` 单飞护栏与 `hasActiveDownload()` 导出，从结构上杜绝同一进程并发拉起多个 `aria2-next`。
+- **回归测试与自检守卫**：新增离线回归 `scripts/test-fp-singleflight.js`（`npm run test:fp-singleflight`）并在 `scripts/selfcheck.js` 补充防重入与单飞锁守卫。
+
+### 默认下载方式切换为「先测速、自动选最快」
+
+- **全仓 7 处默认镜像统一改为 `"auto"`**：同步更新 `src/fingerprint-browser.js`、`src/config.js`、`src/global-config.js`、`src/config-migrations.js`、`src-renderer/src/api/mock.ts`、`src-renderer/src/components/FingerprintBrowserPanel.tsx` 与 `src-renderer/src/views/SetupWizard.tsx`，新装与回落默认先对各加速源执行 64KB Range 吞吐与延迟并发测速，再由 `aria2-next`（默认 8 线程）多源并发拉取，失败自动兜底优选 IP。
+- **测速进度与优选节点日志**：在环境拟真浏览器下载与 `src/app-update.js` 应用更新下载开始前推送「正在测速各加速源，自动寻找最快节点…」进度提示，并在探测完成后于日志中记录冠军节点、延迟、实测速率与参与排序的节点数。
+
 ## 0.19.2
 
 发布日期：2027-01-02 · Windows 安装包 `MS-Rewards-Auto-Setup-0.19.2.exe`；Docker 镜像 `ghcr.io/zefeng1236/ms-rewards-auto:0.19.2`（`latest` 同步推送）。

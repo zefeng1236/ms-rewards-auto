@@ -26,7 +26,7 @@ const FALLBACK: FpCfg = {
   brand: "Chrome",
   hardwareConcurrency: 0,
   platform: "windows",
-  mirror: "cdn.gh-proxy.org",
+  mirror: "auto",
 };
 
 const BRAND_OPTIONS = [

@@ -459,10 +459,17 @@ async function downloadUpdate({ url, destFile, signal, onProgress, engine, conne
   let rankedPrefixes = MIRROR_PREFIXES.slice();
   let probedTotal = 0;
   try {
+    if (onProgress) {
+      onProgress({ loaded: 0, total: 0, pct: 0, speed: 0, message: "正在测速各加速源，自动寻找最快节点…" });
+    }
     const probed = await probeDownloadMirrors(rawUrl, preferredMirror);
     if (probed && Array.isArray(probed.rankedPrefixes) && probed.rankedPrefixes.length) {
       rankedPrefixes = probed.rankedPrefixes;
       probedTotal = Number(probed.total) || 0;
+      if (probed.probeCount > 0) {
+        const topLabel = rankedPrefixes[0] ? rankedPrefixes[0].replace(/\/$/, "") : "直连";
+        logger.info(`[downloadUpdate] 加速源测速完成（可用 ${probed.probeCount} 源），优先节点: ${topLabel}`);
+      }
     }
   } catch {}
   if (signal && signal.aborted) return { ok: false, canceled: true, error: "下载已取消" };

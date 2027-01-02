@@ -254,7 +254,7 @@ function withNoProxyEnv(fn) {
         assert.ok(fp.MIRROR_PREFIXES.includes(`https://${host}/`));
         assert.ok(fp.MIRROR_OPTIONS.some((o) => o.value === host));
       }
-      assert.equal(fp.DEFAULT_MIRROR, "cdn.gh-proxy.org");
+      assert.equal(fp.DEFAULT_MIRROR, "auto");
       assert.equal(fp.MIRROR_PREFIXES[0], "https://gh-proxy.com/");
     });
 
